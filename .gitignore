@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & Release Artifacts
+packages/bridge/dist/
+packages/extension/dist/
+release/
+*.exe
+*.crx
+*.zip
+
+# Private Extension Signing Keys
+certs/*.pem
+
+# Caches, Logs & OS Files
+.vite/
+*.tsbuildinfo
+*.log
+*.tmp
+*~
+.DS_Store
+Thumbs.db

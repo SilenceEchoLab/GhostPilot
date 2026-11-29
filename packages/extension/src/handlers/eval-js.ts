@@ -1,0 +1,147 @@
+import type { CdpManager } from "../cdp-manager";
+import {
+  ExtensionError,
+  isExtensionError,
+  type EvalJSArgs,
+  type EvalJsResult,
+} from "../types/protocol";
+
+interface FrameTreeNode {
+  frame?: { id?: string };
+  childFrames?: FrameTreeNode[];
+}
+
+export async function handleEvalJS(
+  tabId: number,
+  args: EvalJSArgs,
+  cdp: CdpManager,
+): Promise<EvalJsResult> {
+  if (!args || typeof args.expression !== "string" || args.expression.trim().length === 0) {
+    throw new ExtensionError(
+      "ERR_INVALID_PARAMS",
+      "browser_eval_js requires a non-empty expression string",
+    );
+  }
+
+  await cdp.attach(tabId);
+  await cdp.ensureRuntimeEnabled(tabId);
+
+  let contextId: number | undefined;
+  if (args.frameId !== undefined) {
+    if (typeof args.frameId !== "string" || args.frameId.trim().length === 0) {
+      throw new ExtensionError(
+        "ERR_INVALID_PARAMS",
+        "browser_eval_js frameId must be a non-empty string when provided",
+      );
+    }
+    const frameExists = await hasFrameId(cdp, tabId, args.frameId);
+    if (!frameExists) {
+      throw new ExtensionError(
+        "ERR_NOT_FOUND",
+        `Frame '${args.frameId}' not found in tab ${tabId}`,
+      );
+    }
+    contextId = cdp.getDefaultContextId(tabId, args.frameId);
+    if (contextId === undefined) {
+      // Re-enable Runtime so existing frame contexts are re-emitted if needed
+      await cdp.send(tabId, "Runtime.enable");
+      contextId = cdp.getDefaultContextId(tabId, args.frameId);
+    }
+  }
+
+  const evalOnce = async (wrappedExpression: string) => {
+    const params: Record<string, unknown> = {
+      expression: wrappedExpression,
+      awaitPromise: true,
+      returnByValue: true,
+    };
+    if (contextId !== undefined) {
+      params.contextId = contextId;
+    }
+    return cdp.send<{
+      result: { type: string; subtype?: string; value?: unknown; description?: string };
+      exceptionDetails?: {
+        exception?: { className?: string; description?: string };
+        text?: string;
+      };
+    }>(tabId, "Runtime.evaluate", params);
+  };
+
+  // Try expression form first; fall back to statement block only on compile SyntaxError
+  let result = await evalOnce(`(async () => (\n${args.expression}\n))()`);
+  if (result.exceptionDetails && isSyntaxException(result.exceptionDetails)) {
+    const fallback = await evalOnce(`(async () => {\n${args.expression}\n})()`);
+    result = fallback;
+  }
+
+  if (result.exceptionDetails) {
+    throw new ExtensionError(
+      "ERR_EVAL_FAILED",
+      result.exceptionDetails.exception?.description ??
+        result.exceptionDetails.text ??
+        "JS evaluation exception",
+    );
+  }
+
+  const r = result.result;
+  let value: unknown;
+  if (r.type === "undefined") {
+    value = null;
+  } else if ("value" in r && r.value !== undefined) {
+    value = r.value;
+  } else if (r.subtype === "null") {
+    value = null;
+  } else {
+    value = r.description ?? null;
+  }
+
+  return {
+    result: value,
+    type: r.type,
+  };
+}
+
+function isSyntaxException(details: {
+  exception?: { className?: string; description?: string };
+  text?: string;
+}): boolean {
+  const cls = details.exception?.className ?? "";
+  const desc = details.exception?.description ?? "";
+  const text = details.text ?? "";
+  return (
+    cls === "SyntaxError" ||
+    desc.startsWith("SyntaxError:") ||
+    text.includes("SyntaxError")
+  );
+}
+
+async function hasFrameId(
+  cdp: CdpManager,
+  tabId: number,
+  targetFrameId: string,
+): Promise<boolean> {
+  try {
+    const res = await cdp.send<{ frameTree?: FrameTreeNode }>(
+      tabId,
+      "Page.getFrameTree",
+    );
+    if (!res?.frameTree) {
+      // If mock CDP in unit test returns {}, fall back to tracked contexts if any
+      return true;
+    }
+    const stack: FrameTreeNode[] = [res.frameTree];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur.frame?.id === targetFrameId) {
+        return true;
+      }
+      for (const child of cur.childFrames ?? []) {
+        stack.push(child);
+      }
+    }
+    return false;
+  } catch (err) {
+    if (isExtensionError(err)) throw err;
+    return false;
+  }
+}

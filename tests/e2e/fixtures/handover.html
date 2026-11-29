@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E Handover</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+    }
+    #captcha-box {
+      border: 2px solid #d97706;
+      background: #fef3c7;
+      padding: 12px;
+      margin: 12px 0;
+      width: 320px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Manual Handover / Risk Simulation</h1>
+  <div>
+    <label for="login-user">Login User</label>
+    <input id="login-user" type="text" />
+  </div>
+  <div>
+    <label for="login-pass">Login Password</label>
+    <input id="login-pass" type="password" />
+  </div>
+
+  <div id="captcha-box" data-wb-risk="captcha_slider">
+    <p>CAPTCHA Verification Required</p>
+    <input id="captcha-slider" type="range" min="0" max="100" value="0" role="slider" aria-label="CAPTCHA Slider" />
+  </div>
+
+  <div>Status: <strong id="handover-status">AWAITING_HUMAN</strong></div>
+  <button id="complete-manual-btn" type="button">Complete Manual Verification</button>
+
+  <script>
+    window.__HANDOVER_COMPLETED__ = false;
+    document.getElementById("complete-manual-btn").addEventListener("click", () => {
+      window.__HANDOVER_COMPLETED__ = true;
+      document.getElementById("handover-status").textContent = "HUMAN_VERIFIED";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "GhostPilot",
+  "version": "0.2.0",
+  "description": "GhostPilot Chrome MV3 browser automation & zero-CDP stealth relay",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzFN0KXOUKvvf4FmLsGp1JYELY03HUaftomIYeP+CfIVY8BGbe8wDikDWKrfuiDaujQ32TLAElgiosA3E6pA7x8xvsJM9umFMu91iKI8jTkps7k7j7s2pc0ZPhgI2dxfGVGvaNm6SD5N/tFoHK8dHq/y69HNy13VeXX1+kRG2+A2wzQoksU7/jMBLZEYBKZZeIhJU/Kuw1KPH0qi4SSbYgrJJ6ogPnEMsxe5q89LLHKthrUnhvYiKuUnq0rbmU7wpAO3PB6Yq67HdaCVBuNDa7EzSxwkAVBYP8r08CWQ9nypPPXtUzAQEV+UJwqtIRE2Q+1vc2EzNzvzwK7E2qhMhqQIDAQAB",
+  "permissions": [
+    "debugger",
+    "nativeMessaging",
+    "alarms",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "tabGroups",
+    "sidePanel",
+    "downloads"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "GhostPilot Control"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "src/service-worker.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content-script.ts"]
+    }
+  ]
+}

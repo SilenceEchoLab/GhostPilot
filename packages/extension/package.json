@@ -1,0 +1,19 @@
+{
+  "name": "@workbuddy/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^3.0.0",
+    "@types/chrome": "^0.3.8",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E Iframe Host</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+    }
+    iframe {
+      width: 480px;
+      height: 200px;
+      border: 1px solid #64748b;
+      display: block;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Iframe Host Page</h1>
+  <div id="host-marker">host-ready</div>
+  <div id="host-origin"></div>
+
+  <h2>Same-Origin Iframe</h2>
+  <iframe id="same-origin-frame" title="Same Origin Child" src="/iframe-child.html?mode=same"></iframe>
+
+  <h2>Cross-Origin Iframe</h2>
+  <iframe id="cross-origin-frame" title="Cross Origin Child" src="{{SECONDARY_ORIGIN}}/iframe-child.html?mode=cross"></iframe>
+
+  <script>
+    window.__HOST_VALUE__ = "host-frame-ok";
+    document.getElementById("host-origin").textContent = window.location.origin;
+  </script>
+</body>
+</html>

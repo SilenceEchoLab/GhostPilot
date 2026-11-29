@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GhostPilot Console</title>
+    <link rel="stylesheet" href="./src/sidepanel/styles.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="title-row">
+        <h1>GhostPilot</h1>
+        <span id="conn-badge" class="badge badge-offline">Offline</span>
+      </div>
+      <p class="subtitle">安全可控的真实浏览器协同控制台</p>
+    </header>
+
+    <main class="container">
+      <!-- Active HITL Handover Banner -->
+      <section id="handover-card" class="card card-warning hidden">
+        <div class="card-header">
+          <strong>⚠️ 需要人工接管 (HITL)</strong>
+          <span id="handover-id" class="mono muted"></span>
+        </div>
+        <p id="handover-reason" class="handover-reason"></p>
+        <input id="handover-note" type="text" placeholder="可选备注（如：已完成扫码/滑块）" />
+        <div class="btn-row">
+          <button id="btn-handover-resume" class="btn btn-primary">已完成，继续执行</button>
+          <button id="btn-handover-cancel" class="btn btn-danger">拒绝 / 中止</button>
+        </div>
+      </section>
+
+      <!-- Quick Context Sharing -->
+      <section class="card">
+        <div class="card-header">
+          <strong>当前页面共享</strong>
+        </div>
+        <div class="btn-row">
+          <button id="btn-share-active" class="btn btn-primary">分享当前页与划选文本</button>
+          <button id="btn-reset-circuit" class="btn btn-secondary">解除风控熔断</button>
+        </div>
+        <div id="action-toast" class="toast hidden"></div>
+      </section>
+
+      <!-- Workspace Authorization Scope -->
+      <section class="card">
+        <div class="card-header">
+          <strong>标签页授权作用域</strong>
+          <select id="scope-mode">
+            <option value="all">全部标签页 (兼容模式)</option>
+            <option value="workspace_only">仅授权分组 (严格隔离)</option>
+          </select>
+        </div>
+        <ul id="tab-list" class="tab-list"></ul>
+      </section>
+
+      <!-- Budget & Security Guard -->
+      <section class="card">
+        <div class="card-header">
+          <strong>安全与操作预算</strong>
+        </div>
+        <label class="field">
+          <span>单域名每分钟最大操作次数 (0 = 不限)</span>
+          <input id="budget-input" type="number" min="0" max="600" value="0" />
+        </label>
+        <label class="checkbox-field">
+          <input id="block-high-risk" type="checkbox" />
+          <span>拦截支付/网银敏感域名自动点击 (HITL)</span>
+        </label>
+        <button id="btn-save-security" class="btn btn-secondary">保存安全策略</button>
+      </section>
+
+      <!-- Live Activity Log -->
+      <section class="card">
+        <div class="card-header">
+          <strong>实时操作日志</strong>
+          <button id="btn-refresh" class="btn-link">刷新</button>
+        </div>
+        <ul id="activity-log" class="log-list"></ul>
+      </section>
+    </main>
+
+    <script type="module" src="./src/sidepanel/main.ts"></script>
+  </body>
+</html>

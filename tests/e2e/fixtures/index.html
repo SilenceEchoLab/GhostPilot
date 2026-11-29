@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E Portal</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    section {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    #hover-box {
+      width: 180px;
+      height: 48px;
+      border: 2px solid #2563eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .drag-zone {
+      display: flex;
+      gap: 24px;
+      align-items: center;
+    }
+    #drag-src {
+      width: 100px;
+      height: 60px;
+      background: #dbeafe;
+      border: 2px solid #1d4ed8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+    }
+    #drag-dst {
+      width: 140px;
+      height: 60px;
+      background: #f1f5f9;
+      border: 2px dashed #475569;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #scroll-area {
+      height: 1500px;
+      background: linear-gradient(180deg, #eff6ff 0%, #e2e8f0 100%);
+      padding: 16px;
+      position: relative;
+    }
+    #scroll-bottom-marker {
+      position: absolute;
+      bottom: 24px;
+      left: 16px;
+    }
+    #hidden-el {
+      display: none;
+    }
+    #offscreen-btn {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>WorkBuddy E2E Portal</h1>
+    <nav>
+      <a id="nav-dynamic" href="/dynamic.html">Go to Dynamic Page</a>
+      <a id="nav-iframes" href="/iframe-host.html">Go to Iframes</a>
+      <a id="nav-upload" href="/upload.html">Go to Upload</a>
+      <a id="nav-network" href="/network.html">Go to Network</a>
+    </nav>
+  </header>
+
+  <section aria-label="Portal Form">
+    <h2>Interactive Form</h2>
+    <form id="portal-form">
+      <div class="row">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" placeholder="Enter username" />
+      </div>
+      <div class="row">
+        <label for="secret">Secret</label>
+        <input id="secret" name="secret" type="password" placeholder="Enter secret" />
+      </div>
+      <div class="row">
+        <label for="role">Role</label>
+        <select id="role" name="role">
+          <option value="viewer">Viewer</option>
+          <option value="operator">Operator</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <div class="row">
+        <input id="agree" name="agree" type="checkbox" />
+        <label for="agree">Agree to terms</label>
+      </div>
+      <button id="submit-btn" type="submit">Submit Form</button>
+    </form>
+    <pre id="form-output">NOT_SUBMITTED</pre>
+  </section>
+
+  <section aria-label="Pointer Interactions">
+    <h2>Click, Hover &amp; Drag</h2>
+    <div class="row">
+      <button id="action-btn" type="button">Increment Counter</button>
+      <span>Clicks: <strong id="click-count">0</strong></span>
+    </div>
+    <div class="row">
+      <div id="hover-box" tabindex="0">Hover Target</div>
+      <span id="hover-status">IDLE</span>
+    </div>
+    <div class="drag-zone">
+      <div id="drag-src" draggable="true">Drag Me</div>
+      <div id="drag-dst">Drop Here</div>
+      <span id="drop-status">NOT_DROPPED</span>
+    </div>
+  </section>
+
+  <section aria-label="Visibility Filtering">
+    <button id="hidden-el" type="button">Hidden Button</button>
+    <button id="offscreen-btn" type="button">Offscreen Button</button>
+  </section>
+
+  <section aria-label="Scroll Area">
+    <h2>Scroll Area</h2>
+    <div>Scroll Y: <strong id="scroll-pos">0</strong></div>
+    <div id="scroll-area">
+      <p>Top of scroll area</p>
+      <button id="scroll-bottom-marker" type="button">Bottom Marker</button>
+    </div>
+  </section>
+
+  <script>
+    const form = document.getElementById("portal-form");
+    const formOutput = document.getElementById("form-output");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const payload = {
+        username: document.getElementById("username").value,
+        hasSecret: document.getElementById("secret").value.length > 0,
+        role: document.getElementById("role").value,
+        agree: document.getElementById("agree").checked
+      };
+      formOutput.textContent = JSON.stringify(payload);
+    });
+
+    let clicks = 0;
+    document.getElementById("action-btn").addEventListener("click", () => {
+      clicks += 1;
+      document.getElementById("click-count").textContent = String(clicks);
+    });
+
+    const hoverBox = document.getElementById("hover-box");
+    const hoverStatus = document.getElementById("hover-status");
+    hoverBox.addEventListener("mouseenter", () => {
+      hoverStatus.textContent = "HOVERED";
+    });
+    hoverBox.addEventListener("mouseover", () => {
+      hoverStatus.textContent = "HOVERED";
+    });
+    hoverBox.addEventListener("mouseleave", () => {
+      hoverStatus.textContent = "LEFT";
+    });
+
+    const dragSrc = document.getElementById("drag-src");
+    const dragDst = document.getElementById("drag-dst");
+    const dropStatus = document.getElementById("drop-status");
+    let pointerDragging = false;
+
+    dragSrc.addEventListener("mousedown", () => {
+      pointerDragging = true;
+    });
+    window.addEventListener("mouseup", (event) => {
+      if (!pointerDragging) return;
+      pointerDragging = false;
+      const rect = dragDst.getBoundingClientRect();
+      if (
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
+      ) {
+        dropStatus.textContent = "DROPPED";
+      }
+    });
+    dragSrc.addEventListener("dragstart", (event) => {
+      event.dataTransfer?.setData("text/plain", "drag-src");
+    });
+    dragDst.addEventListener("dragover", (event) => {
+      event.preventDefault();
+    });
+    dragDst.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropStatus.textContent = "DROPPED";
+    });
+
+    window.addEventListener("scroll", () => {
+      document.getElementById("scroll-pos").textContent = String(Math.round(window.scrollY));
+    });
+  </script>
+</body>
+</html>

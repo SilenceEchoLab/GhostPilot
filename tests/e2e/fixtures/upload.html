@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E File Upload</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+    }
+    .field {
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <h1>File Upload Fixture</h1>
+
+  <div class="field">
+    <label for="single-file">Single File</label>
+    <input id="single-file" type="file" />
+  </div>
+
+  <div class="field">
+    <label for="multi-file">Multiple Files</label>
+    <input id="multi-file" type="file" multiple />
+  </div>
+
+  <div class="field">
+    <label for="non-file-input">Non-File Input</label>
+    <input id="non-file-input" type="text" placeholder="Not a file input" />
+  </div>
+
+  <button id="upload-submit-btn" type="button">Submit Upload</button>
+
+  <h3>Selected Files</h3>
+  <pre id="selected-files">[]</pre>
+
+  <h3>Upload Result</h3>
+  <pre id="upload-result">PENDING</pre>
+
+  <script>
+    const singleFile = document.getElementById("single-file");
+    const multiFile = document.getElementById("multi-file");
+    const selectedFiles = document.getElementById("selected-files");
+    const uploadResult = document.getElementById("upload-result");
+
+    function updateSelectedList() {
+      const all = [...(singleFile.files || []), ...(multiFile.files || [])].map(
+        (file) => `${file.name}:${file.size}:${file.type || "application/octet-stream"}`
+      );
+      selectedFiles.textContent = JSON.stringify(all);
+    }
+
+    singleFile.addEventListener("change", updateSelectedList);
+    multiFile.addEventListener("change", updateSelectedList);
+
+    document.getElementById("upload-submit-btn").addEventListener("click", async () => {
+      const formData = new FormData();
+      for (const file of singleFile.files || []) {
+        formData.append("single", file, file.name);
+      }
+      for (const file of multiFile.files || []) {
+        formData.append("multi", file, file.name);
+      }
+      const response = await fetch("/api/upload", {
+        method: "POST",
+        body: formData
+      });
+      const json = await response.json();
+      uploadResult.textContent = JSON.stringify(json);
+    });
+  </script>
+</body>
+</html>

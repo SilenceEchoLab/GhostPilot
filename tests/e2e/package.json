@@ -1,0 +1,22 @@
+{
+  "name": "@workbuddy/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:selfcheck": "vitest run tests/harness.selfcheck.test.ts",
+    "test:bridge": "vitest run tests/bridge",
+    "test:extension": "vitest run tests/extension",
+    "test:tools": "vitest run tests/tools",
+    "test:tier3": "vitest run tests/tier3-combinations.test.ts",
+    "test:tier4": "vitest run tests/tier4-scenarios.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.6",
+    "playwright": "1.65.1",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.2"
+  }
+}

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E Dynamic Mutations</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Dynamic DOM &amp; Stabilization Fixture</h1>
+  <div class="controls">
+    <button id="mutate-delayed-btn" type="button">Delayed Mutate (200ms)</button>
+    <button id="mutate-burst-btn" type="button">Burst Mutate (100/250/400ms)</button>
+    <button id="ticker-toggle-btn" type="button">Toggle 50ms Ticker</button>
+    <button id="spa-nav-btn" type="button">SPA PushState</button>
+    <button id="async-fetch-btn" type="button">Slow Fetch (150ms)</button>
+  </div>
+
+  <div>Ticker: <span id="ticker-value">0</span></div>
+  <div>Fetch Status: <span id="fetch-status">IDLE</span></div>
+  <div>Burst Step: <span id="burst-step">0</span></div>
+  <ul id="delayed-list"></ul>
+
+  <script>
+    const delayedList = document.getElementById("delayed-list");
+    const burstStep = document.getElementById("burst-step");
+    const tickerValue = document.getElementById("ticker-value");
+    const fetchStatus = document.getElementById("fetch-status");
+
+    document.getElementById("mutate-delayed-btn").addEventListener("click", () => {
+      setTimeout(() => {
+        for (let i = 1; i <= 3; i += 1) {
+          const li = document.createElement("li");
+          li.textContent = `Delayed Item ${i}`;
+          delayedList.appendChild(li);
+        }
+      }, 200);
+    });
+
+    document.getElementById("mutate-burst-btn").addEventListener("click", () => {
+      [100, 250, 400].forEach((ms, idx) => {
+        setTimeout(() => {
+          burstStep.textContent = String(idx + 1);
+          const li = document.createElement("li");
+          li.textContent = `Burst ${idx + 1}`;
+          delayedList.appendChild(li);
+        }, ms);
+      });
+    });
+
+    let tickerHandle = null;
+    let ticks = 0;
+    document.getElementById("ticker-toggle-btn").addEventListener("click", () => {
+      if (tickerHandle !== null) {
+        clearInterval(tickerHandle);
+        tickerHandle = null;
+        return;
+      }
+      tickerHandle = setInterval(() => {
+        ticks += 1;
+        tickerValue.textContent = String(ticks);
+      }, 50);
+    });
+
+    document.getElementById("spa-nav-btn").addEventListener("click", () => {
+      history.pushState({ tab: "details" }, "", "/dynamic.html?tab=details");
+    });
+
+    document.getElementById("async-fetch-btn").addEventListener("click", async () => {
+      fetchStatus.textContent = "LOADING";
+      const res = await fetch("/api/slow?ms=150");
+      const json = await res.json();
+      fetchStatus.textContent = `DONE:${json.delayedMs}`;
+    });
+  </script>
+</body>
+</html>

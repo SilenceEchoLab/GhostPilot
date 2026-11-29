@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkBuddy E2E Network Traffic</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 24px;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Network Traffic Fixture</h1>
+  <div class="actions">
+    <button id="btn-json" type="button">GET /api/json</button>
+    <button id="btn-post" type="button">POST /api/echo</button>
+    <button id="btn-404" type="button">GET /api/status/404</button>
+    <button id="btn-500" type="button">GET /api/status/500</button>
+    <button id="btn-binary" type="button">GET /api/binary/octet</button>
+    <button id="btn-large" type="button">GET /api/large</button>
+    <button id="btn-burst-60" type="button">Burst 60 Sequential Requests</button>
+  </div>
+  <pre id="net-log">IDLE</pre>
+
+  <script>
+    const logEl = document.getElementById("net-log");
+
+    async function runFetch(label, url, options) {
+      const res = await fetch(url, options);
+      const buf = await res.arrayBuffer();
+      logEl.textContent = `${label} -> ${res.status} (${buf.byteLength} bytes)`;
+    }
+
+    document.getElementById("btn-json").addEventListener("click", () => {
+      void runFetch("json", "/api/json");
+    });
+
+    document.getElementById("btn-post").addEventListener("click", () => {
+      void runFetch("post", "/api/echo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hello: "workbuddy" })
+      });
+    });
+
+    document.getElementById("btn-404").addEventListener("click", () => {
+      void runFetch("404", "/api/status/404");
+    });
+
+    document.getElementById("btn-500").addEventListener("click", () => {
+      void runFetch("500", "/api/status/500");
+    });
+
+    document.getElementById("btn-binary").addEventListener("click", () => {
+      void runFetch("binary", "/api/binary/octet");
+    });
+
+    document.getElementById("btn-large").addEventListener("click", () => {
+      void runFetch("large", "/api/large?bytes=600000");
+    });
+
+    document.getElementById("btn-burst-60").addEventListener("click", async () => {
+      logEl.textContent = "BURST_RUNNING";
+      for (let i = 1; i <= 60; i += 1) {
+        await fetch(`/api/seq/${i}`);
+      }
+      logEl.textContent = "BURST_DONE:60";
+    });
+  </script>
+</body>
+</html>
