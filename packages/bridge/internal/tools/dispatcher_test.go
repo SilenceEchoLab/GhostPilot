@@ -44,8 +44,8 @@ func (p *pipeRWC) Close() error {
 func TestDefinitionsAndUnknownToolRPCError(t *testing.T) {
 	disp := tools.New(native.New(nil))
 	defs := disp.Definitions()
-	if len(defs) != 9 {
-		t.Fatalf("len(Definitions) = %d, want 9", len(defs))
+	if len(defs) != 19 {
+		t.Fatalf("len(Definitions) = %d, want 19", len(defs))
 	}
 
 	// Verify browser_interact schema includes all protocol.InteractArgs fields including batch & snapshotId

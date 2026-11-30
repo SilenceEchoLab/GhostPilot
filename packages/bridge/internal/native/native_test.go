@@ -212,7 +212,7 @@ func TestHostPingPongEventsAndShutdownDetachAll(t *testing.T) {
 
 	var handlerCount atomic.Int32
 	h.SetEventHandler(func(evt *protocol.NativeEvent) {
-		if evt.Event == protocol.EventRiskDetected {
+		if evt.Event == protocol.EventTabsChanged {
 			handlerCount.Add(1)
 		}
 	})
@@ -239,9 +239,9 @@ func TestHostPingPongEventsAndShutdownDetachAll(t *testing.T) {
 	// Send event -> expect both Events() channel and SetEventHandler callback
 	tab := 42
 	evtBytes, _ := protocol.MarshalNativeMessage(&protocol.NativeEvent{
-		Event:   protocol.EventRiskDetected,
+		Event:   protocol.EventTabsChanged,
 		TabID:   &tab,
-		Payload: json.RawMessage(`{"reason":"captcha"}`),
+		Payload: json.RawMessage(`{"scopeMode":"all"}`),
 	})
 	if err := native.WriteFrame(extConn, evtBytes, native.MaxNativeExtToHostBytes); err != nil {
 		t.Fatalf("write event: %v", err)
@@ -249,7 +249,7 @@ func TestHostPingPongEventsAndShutdownDetachAll(t *testing.T) {
 
 	select {
 	case gotEvt := <-h.Events():
-		if gotEvt.Event != protocol.EventRiskDetected || gotEvt.TabID == nil || *gotEvt.TabID != 42 {
+		if gotEvt.Event != protocol.EventTabsChanged || gotEvt.TabID == nil || *gotEvt.TabID != 42 {
 			t.Fatalf("unexpected event: %+v", gotEvt)
 		}
 	case <-time.After(2 * time.Second):

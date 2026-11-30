@@ -21,7 +21,7 @@ export async function handleNetwork(
     );
   }
 
-  const shouldRedact = args.redact !== false;
+  const shouldRedact = args.redact === true;
 
   if (args.action === "list") {
     await monitor.enableForTab(tabId);

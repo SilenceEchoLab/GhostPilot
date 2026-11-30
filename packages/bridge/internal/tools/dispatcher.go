@@ -1,5 +1,5 @@
 // Package tools implements the MCP tool handlers, MCP Resource providers,
-// security guard enforcement, and dual-mode dispatcher (Turbo CDP vs Stealth OS input).
+// and dual-mode dispatcher (Turbo CDP vs Stealth zero-CDP + OS input).
 package tools
 
 import (
@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/workbuddy/wb-bridge/internal/dataplane"
-	"github.com/workbuddy/wb-bridge/internal/guard"
 	"github.com/workbuddy/wb-bridge/internal/mcp"
 	"github.com/workbuddy/wb-bridge/internal/native"
 	"github.com/workbuddy/wb-bridge/internal/osinput"
@@ -36,13 +35,12 @@ func nextHandoverID() string {
 }
 
 // Dispatcher routes MCP tool calls & resource reads to the Chrome extension via the native host,
-// enforces P0 security guards, and (in Stealth mode) drives OS-level humanized input via osinput.
+// and (in Stealth mode) drives OS-level humanized input via osinput.
 type Dispatcher struct {
 	host    *native.Host
 	mu      sync.RWMutex
 	dp      *dataplane.Server
 	router  *policy.Router
-	guard   *guard.Guard
 	osInput osinput.Engine
 	rng     *rand.Rand
 	rngMu   sync.Mutex
@@ -66,7 +64,6 @@ func NewWithDataPlane(host *native.Host, dp *dataplane.Server) *Dispatcher {
 		host:      host,
 		dp:        dp,
 		router:    policy.Default(),
-		guard:     guard.Default(),
 		osInput:   osinput.New(),
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
 		tabURLs:   make(map[int]string),
@@ -92,24 +89,6 @@ func (d *Dispatcher) SetRouter(r *policy.Router) {
 	d.mu.Lock()
 	d.router = r
 	d.mu.Unlock()
-}
-
-// SetGuard replaces the security Guard (useful for custom configs or tests).
-func (d *Dispatcher) SetGuard(g *guard.Guard) {
-	if g == nil {
-		return
-	}
-	d.mu.Lock()
-	d.guard = g
-	d.mu.Unlock()
-}
-
-// Guard returns the active security Guard.
-func (d *Dispatcher) Guard() *guard.Guard {
-	d.mu.RLock()
-	g := d.guard
-	d.mu.RUnlock()
-	return g
 }
 
 // SetOSInput replaces the OS-level input engine (useful for injecting mocks in tests).
@@ -178,56 +157,12 @@ func (d *Dispatcher) sampleRect(rect *protocol.TargetRect) osinput.Point {
 }
 
 // HandleNativeEvent processes asynchronous events pushed from the Chrome extension,
-// updating the risk circuit breaker, budget settings, and MCP resource caches.
-// Returns true if MCP resources list/content changed.
+// updating MCP resource caches. Returns true if MCP resources list/content changed.
 func (d *Dispatcher) HandleNativeEvent(evt *protocol.NativeEvent) bool {
 	if evt == nil {
 		return false
 	}
-	g := d.Guard()
 	switch evt.Event {
-	case protocol.EventRiskDetected:
-		var p protocol.RiskDetectedPayload
-		_ = json.Unmarshal(evt.Payload, &p)
-		url := p.URL
-		if url == "" && evt.TabID != nil {
-			url = d.getCachedTabURL(*evt.TabID)
-		}
-		if g != nil {
-			g.TripCircuit(url, evt.TabID, p.Reason)
-		}
-		return true
-
-	case protocol.EventRiskCircuitReset:
-		var p struct {
-			URL   string `json:"url,omitempty"`
-			TabID *int   `json:"tabId,omitempty"`
-		}
-		_ = json.Unmarshal(evt.Payload, &p)
-		tid := -1
-		if p.TabID != nil {
-			tid = *p.TabID
-		} else if evt.TabID != nil {
-			tid = *evt.TabID
-		}
-		if g != nil {
-			g.ResetCircuit(p.URL, tid)
-		}
-		return true
-
-	case protocol.EventBudgetUpdated:
-		var p struct {
-			MaxActionsPerMinute int   `json:"maxActionsPerMinute"`
-			BlockHighRisk       *bool `json:"blockHighRisk,omitempty"`
-		}
-		if err := json.Unmarshal(evt.Payload, &p); err == nil && g != nil {
-			g.SetMaxActionsPerMinute(p.MaxActionsPerMinute)
-			if p.BlockHighRisk != nil {
-				g.SetBlockHighRisk(*p.BlockHighRisk)
-			}
-		}
-		return true
-
 	case protocol.EventContextShared:
 		var rec protocol.SharedContextRecord
 		if err := json.Unmarshal(evt.Payload, &rec); err == nil {
@@ -294,9 +229,9 @@ func (d *Dispatcher) ListResources() []protocol.ResourceDefinition {
 			MimeType:    "application/json",
 		},
 		{
-			URI:         protocol.ResourceURIRiskStatus,
-			Name:        "Risk Circuit & Security Budget Status",
-			Description: "Active anti-bot circuit breakers, per-domain action budget usage, and path policies.",
+			URI:         protocol.ResourceURICapabilities,
+			Name:        "Browser Extension Capabilities",
+			Description: "Reports Chrome extension permission status including Incognito access, local file:// access, and granted MV3 permissions.",
 			MimeType:    "application/json",
 		},
 	}
@@ -351,17 +286,20 @@ func (d *Dispatcher) ReadResource(ctx context.Context, uri string) (*protocol.Re
 			}},
 		}, nil
 
-	case protocol.ResourceURIRiskStatus:
-		var status guard.RiskStatusSnapshot
-		if g := d.Guard(); g != nil {
-			status = g.Status()
+	case protocol.ResourceURICapabilities:
+		resp, err := d.sendToExtension(ctx, protocol.ActionCapabilities, nil, struct{}{}, 3000)
+		text := `{"error":"extension disconnected"}`
+		if err == nil && resp.OK && len(resp.Payload) > 0 {
+			text = string(resp.Payload)
+		} else if err != nil {
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			text = string(b)
 		}
-		raw, _ := json.Marshal(status)
 		return &protocol.ReadResourceResult{
 			Contents: []protocol.ResourceContent{{
 				URI:      uri,
 				MimeType: "application/json",
-				Text:     string(raw),
+				Text:     text,
 			}},
 		}, nil
 
@@ -396,6 +334,26 @@ func (d *Dispatcher) Call(ctx context.Context, name string, rawArgs json.RawMess
 		return d.browserScanVirtualList(ctx, rawArgs)
 	case protocol.ToolBrowserExtractContent:
 		return d.browserExtractContent(ctx, rawArgs)
+	case protocol.ToolBrowserWindows:
+		return d.forwardRawTool(ctx, protocol.ActionWindows, rawArgs, false)
+	case protocol.ToolBrowserCookies:
+		return d.forwardRawTool(ctx, protocol.ActionCookies, rawArgs, false)
+	case protocol.ToolBrowserStorage:
+		return d.forwardRawTool(ctx, protocol.ActionStorage, rawArgs, false)
+	case protocol.ToolBrowserDownloads:
+		return d.forwardRawTool(ctx, protocol.ActionDownloads, rawArgs, false)
+	case protocol.ToolBrowserHistory:
+		return d.forwardRawTool(ctx, protocol.ActionHistory, rawArgs, false)
+	case protocol.ToolBrowserBookmarks:
+		return d.forwardRawTool(ctx, protocol.ActionBookmarks, rawArgs, false)
+	case protocol.ToolBrowserClipboard:
+		return d.forwardRawTool(ctx, protocol.ActionClipboard, rawArgs, false)
+	case protocol.ToolBrowserIntercept:
+		return d.forwardRawTool(ctx, protocol.ActionIntercept, rawArgs, false)
+	case protocol.ToolBrowserQuery:
+		return d.forwardRawTool(ctx, protocol.ActionQuery, rawArgs, true)
+	case protocol.ToolBrowserConsole:
+		return d.forwardRawTool(ctx, protocol.ActionConsole, rawArgs, true)
 	default:
 		return nil, protocol.NewRPCError(protocol.JSONRPCInvalidParams, fmt.Sprintf("unknown tool: %s", name))
 	}
@@ -451,13 +409,7 @@ func (d *Dispatcher) browserSnapshot(ctx context.Context, rawArgs json.RawMessag
 		return nil, fmt.Errorf("browser_snapshot: bad args: %w", err)
 	}
 
-	effectiveMode, tabURL := d.resolveModeAndURL(ctx, args.Mode, args.TabID, true)
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-	}
-
+	effectiveMode, _ := d.resolveModeAndURL(ctx, args.Mode, args.TabID, true)
 	args.Mode = effectiveMode
 
 	tabID := args.TabID
@@ -474,9 +426,6 @@ func (d *Dispatcher) browserSnapshot(ctx context.Context, rawArgs json.RawMessag
 		if err := json.Unmarshal(resp.Payload, &snap); err == nil {
 			if snap.URL != "" {
 				d.SetTabURL(tabID, snap.URL)
-			}
-			if g := d.Guard(); g != nil && len(snap.Network) > 0 {
-				g.ObserveNetworkEntries(tabID, snap.Network)
 			}
 			if dp := d.getDataPlane(); dp != nil && snap.UploadID != "" {
 				up, ok := dp.ConsumeUpload(snap.UploadID)
@@ -531,23 +480,6 @@ func (d *Dispatcher) browserInteract(ctx context.Context, rawArgs json.RawMessag
 
 	effectiveMode, tabURL := d.resolveModeAndURL(ctx, args.Mode, args.TabID, false)
 
-	// P0 Guard checks: Risk circuit breaker, high-risk domain, and action budget.
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-		if herr := g.CheckHighRiskInteract(tabURL, args.ConfirmHighRisk); herr != nil {
-			return domainErrObjResult(herr), nil
-		}
-		cost := len(args.Actions)
-		if cost == 0 {
-			cost = 1
-		}
-		if berr := g.CheckAndConsumeBudget(tabURL, cost); berr != nil {
-			return domainErrObjResult(berr), nil
-		}
-	}
-
 	if effectiveMode == protocol.ModeStealth {
 		if len(args.Actions) > 0 {
 			return d.stealthInteractBatch(ctx, args, tabURL, timeout)
@@ -571,9 +503,6 @@ func (d *Dispatcher) browserInteract(ctx context.Context, rawArgs json.RawMessag
 			if res.Diff.URLAfter != "" {
 				d.SetTabURL(tabID, res.Diff.URLAfter)
 			}
-			if g := d.Guard(); g != nil && len(res.Diff.Network) > 0 {
-				g.ObserveNetworkEntries(tabID, res.Diff.Network)
-			}
 		}
 		if len(args.Actions) > 1 {
 			mcp.ReportProgress(ctx, float64(len(args.Actions)), float64(len(args.Actions)), "batch interaction completed")
@@ -596,18 +525,6 @@ func (d *Dispatcher) stealthInteractBatch(ctx context.Context, args protocol.Int
 				false,
 				map[string]any{"completedCount": i, "failedIndex": i},
 			)), nil
-		}
-
-		// Re-check circuit breaker between steps so mid-batch CAPTCHAs halt immediately.
-		if g := d.Guard(); g != nil {
-			if cerr := g.CheckCircuit(currentURL, args.TabID); cerr != nil {
-				if cerr.Details == nil {
-					cerr.Details = map[string]any{}
-				}
-				cerr.Details["completedCount"] = i
-				cerr.Details["failedIndex"] = i
-				return domainErrObjResult(cerr), nil
-			}
 		}
 
 		mcp.ReportProgress(ctx, float64(i), float64(total), fmt.Sprintf("stealth step %d/%d: %s", i+1, total, step.Op))
@@ -643,6 +560,11 @@ func (d *Dispatcher) stealthInteractBatch(ctx context.Context, args protocol.Int
 			DeltaY:          step.DeltaY,
 			TargetElementID: step.TargetElementID,
 			TargetPoint:     step.TargetPoint,
+			DurationMs:      step.DurationMs,
+			Selector:        step.Selector,
+			WaitText:        step.WaitText,
+			WaitState:       step.WaitState,
+			URLContains:     step.URLContains,
 			TimeoutMs:       timeoutMs,
 			Mode:            protocol.ModeStealth,
 		}
@@ -697,9 +619,7 @@ func (d *Dispatcher) stealthInteractBatch(ctx context.Context, args protocol.Int
 }
 
 func (d *Dispatcher) stealthInteract(ctx context.Context, args protocol.InteractArgs, tabURL string, timeoutMs int) (*protocol.CallToolResult, error) {
-	if err := d.getRouter().Throttle(ctx, tabURL); err != nil {
-		return nil, err
-	}
+	tabID := args.TabID
 
 	if args.Op == protocol.InteractOpWaitMs {
 		dur := args.DurationMs
@@ -731,7 +651,39 @@ func (d *Dispatcher) stealthInteract(ctx context.Context, args protocol.Interact
 		return &protocol.CallToolResult{Content: []protocol.TextContent{{Type: "text", Text: string(b)}}}, nil
 	}
 
-	tabID := args.TabID
+	if args.Op == protocol.InteractOpWaitFor {
+		waitArgs := protocol.WaitForArgs{
+			TabID:       tabID,
+			Selector:    args.Selector,
+			WaitText:    args.WaitText,
+			WaitState:   args.WaitState,
+			URLContains: args.URLContains,
+			TimeoutMs:   timeoutMs,
+		}
+		resp, err := d.sendToExtension(ctx, protocol.ActionWaitFor, &tabID, waitArgs, timeoutMs)
+		if err != nil {
+			return nil, err
+		}
+		return resultFromResp(resp)
+	}
+
+	if args.Op == protocol.InteractOpSelectOption {
+		if args.ElementID == nil {
+			return domainErrorResult(protocol.ErrInvalidParams, "select_option requires elementId"), nil
+		}
+		selArgs := protocol.StealthSelectOptionArgs{
+			TabID:     tabID,
+			ElementID: *args.ElementID,
+			Value:     args.Value,
+			Text:      args.Text,
+		}
+		resp, err := d.sendToExtension(ctx, protocol.ActionStealthSelectOption, &tabID, selArgs, timeoutMs)
+		if err != nil {
+			return nil, err
+		}
+		return resultFromResp(resp)
+	}
+
 	resolveArgs := protocol.StealthResolveArgs{
 		TabID:           tabID,
 		ElementID:       args.ElementID,
@@ -872,6 +824,13 @@ func (d *Dispatcher) stealthInteract(ctx context.Context, args protocol.Interact
 			return osInputErrorResult(err.Error()), nil
 		}
 
+	case protocol.InteractOpScrollIntoView:
+		if !hasTarget {
+			return domainErrorResult(protocol.ErrInvalidParams, "scroll_into_view requires elementId or point"), nil
+		}
+		// stealth_resolve with ScrollIntoView=true has already scrolled the target element into view;
+		// gently move pointer inside target rect only if needed? No extra OS event needed so layout settles cleanly.
+
 	case protocol.InteractOpDrag:
 		if !hasTarget {
 			return domainErrorResult(protocol.ErrInvalidParams, "drag requires source elementId or point"), nil
@@ -963,15 +922,9 @@ func (d *Dispatcher) browserEvalJS(ctx context.Context, rawArgs json.RawMessage)
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return nil, fmt.Errorf("browser_eval_js: bad args: %w", err)
 	}
-	tabURL := d.getCachedTabURL(args.TabID)
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-		if berr := g.CheckAndConsumeBudget(tabURL, 1); berr != nil {
-			return domainErrObjResult(berr), nil
-		}
-	}
+	effectiveMode, _ := d.resolveModeAndURL(ctx, args.Mode, args.TabID, false)
+	args.Mode = effectiveMode
+
 	tabID := args.TabID
 	resp, err := d.sendToExtension(ctx, protocol.ActionEvalJS, &tabID, args, protocol.DefaultTimeoutMs)
 	if err != nil {
@@ -990,14 +943,6 @@ func (d *Dispatcher) browserNetwork(ctx context.Context, rawArgs json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	if resp.OK && args.Action == protocol.NetworkActionList && len(resp.Payload) > 0 {
-		var list protocol.NetworkListResult
-		if err := json.Unmarshal(resp.Payload, &list); err == nil {
-			if g := d.Guard(); g != nil && len(list.Requests) > 0 {
-				g.ObserveNetworkEntries(tabID, list.Requests)
-			}
-		}
-	}
 	return resultFromResp(resp)
 }
 
@@ -1005,16 +950,6 @@ func (d *Dispatcher) browserUpload(ctx context.Context, rawArgs json.RawMessage)
 	var args protocol.UploadArgs
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return nil, fmt.Errorf("browser_upload: bad args: %w", err)
-	}
-
-	tabURL := d.getCachedTabURL(args.TabID)
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-		if perr := g.ValidateUploadPaths(args.FilePaths); perr != nil {
-			return domainErrObjResult(perr), nil
-		}
 	}
 
 	tabID := args.TabID
@@ -1077,11 +1012,6 @@ func (d *Dispatcher) browserHandover(ctx context.Context, rawArgs json.RawMessag
 		if err != nil {
 			return nil, err
 		}
-		if resp.OK {
-			if g := d.Guard(); g != nil {
-				g.ResetCircuit(d.getCachedTabURL(tabID), tabID)
-			}
-		}
 		return resultFromResp(resp)
 	}
 
@@ -1117,11 +1047,6 @@ func (d *Dispatcher) browserHandover(ctx context.Context, rawArgs json.RawMessag
 		}, nil
 	}
 
-	// User successfully resolved the challenge / approved action -> reset risk circuit breaker.
-	if g := d.Guard(); g != nil {
-		g.ResetCircuit(d.getCachedTabURL(tabID), tabID)
-	}
-
 	res := protocol.HandoverResult{
 		Status:     protocol.HandoverStatusCompleted,
 		HandoverID: handoverID,
@@ -1152,15 +1077,7 @@ func (d *Dispatcher) browserScanVirtualList(ctx context.Context, rawArgs json.Ra
 		args.StepRatio = 0.75
 	}
 
-	effectiveMode, tabURL := d.resolveModeAndURL(ctx, args.Mode, args.TabID, false)
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-		if berr := g.CheckAndConsumeBudget(tabURL, args.MaxScreens); berr != nil {
-			return domainErrObjResult(berr), nil
-		}
-	}
+	effectiveMode, _ := d.resolveModeAndURL(ctx, args.Mode, args.TabID, false)
 	args.Mode = effectiveMode
 
 	mcp.ReportProgress(ctx, 0, float64(args.MaxScreens), "scanning virtual list")
@@ -1181,14 +1098,37 @@ func (d *Dispatcher) browserExtractContent(ctx context.Context, rawArgs json.Raw
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return nil, fmt.Errorf("browser_extract_content: bad args: %w", err)
 	}
-	tabURL := d.getCachedTabURL(args.TabID)
-	if g := d.Guard(); g != nil {
-		if cerr := g.CheckCircuit(tabURL, args.TabID); cerr != nil {
-			return domainErrObjResult(cerr), nil
-		}
-	}
 	tabID := args.TabID
 	resp, err := d.sendToExtension(ctx, protocol.ActionExtractContent, &tabID, args, protocol.DefaultTimeoutMs)
+	if err != nil {
+		return nil, err
+	}
+	return resultFromResp(resp)
+}
+
+func (d *Dispatcher) forwardRawTool(ctx context.Context, action string, rawArgs json.RawMessage, requireTabID bool) (*protocol.CallToolResult, error) {
+	if len(rawArgs) == 0 {
+		rawArgs = json.RawMessage(`{}`)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rawArgs, &payload); err != nil {
+		return nil, fmt.Errorf("%s: bad args: %w", action, err)
+	}
+	var tabID *int
+	if rawTab, ok := payload["tabId"]; ok && rawTab != nil {
+		if f, ok := rawTab.(float64); ok {
+			v := int(f)
+			tabID = &v
+		}
+	}
+	if requireTabID && tabID == nil {
+		return domainErrorResult(protocol.ErrInvalidParams, fmt.Sprintf("%s requires numeric tabId", action)), nil
+	}
+	timeoutMs := protocol.DefaultTimeoutMs
+	if rawT, ok := payload["timeoutMs"].(float64); ok && rawT > 0 {
+		timeoutMs = int(rawT)
+	}
+	resp, err := d.sendToExtension(ctx, action, tabID, payload, timeoutMs)
 	if err != nil {
 		return nil, err
 	}

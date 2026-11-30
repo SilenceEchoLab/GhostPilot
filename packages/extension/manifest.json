@@ -13,7 +13,18 @@
     "scripting",
     "tabGroups",
     "sidePanel",
-    "downloads"
+    "downloads",
+    "cookies",
+    "browsingData",
+    "storage",
+    "sessions",
+    "history",
+    "bookmarks",
+    "clipboardRead",
+    "clipboardWrite",
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
+    "webRequest"
   ],
   "host_permissions": [
     "<all_urls>"

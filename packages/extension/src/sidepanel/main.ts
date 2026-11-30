@@ -3,23 +3,27 @@ interface PanelTab {
   title: string;
   url: string;
   active: boolean;
-  authorized: boolean;
+}
+
+interface PanelCapabilities {
+  extensionId: string;
+  version: string;
+  incognitoAllowed: boolean;
+  fileSchemeAllowed: boolean;
+  permissions: string[];
+  warnings: string[];
 }
 
 interface PanelState {
   ok: boolean;
   connected: boolean;
-  scopeMode: "all" | "workspace_only";
-  authorizedTabIds: number[];
+  capabilities?: PanelCapabilities;
   activeHandover: {
     handoverId: string;
     tabId: number;
     reason: string;
     startedAt: number;
   } | null;
-  reportedRiskCount: number;
-  maxActionsPerMinute: number;
-  blockHighRisk: boolean;
   activityLog: Array<{ ts: number; kind: string; summary: string }>;
   tabs: PanelTab[];
 }
@@ -29,10 +33,8 @@ const handoverCard = document.getElementById("handover-card") as HTMLElement;
 const handoverIdEl = document.getElementById("handover-id") as HTMLSpanElement;
 const handoverReasonEl = document.getElementById("handover-reason") as HTMLParagraphElement;
 const handoverNoteInput = document.getElementById("handover-note") as HTMLInputElement;
-const scopeModeSelect = document.getElementById("scope-mode") as HTMLSelectElement;
+const capSummaryEl = document.getElementById("cap-summary") as HTMLDivElement;
 const tabListEl = document.getElementById("tab-list") as HTMLUListElement;
-const budgetInput = document.getElementById("budget-input") as HTMLInputElement;
-const blockHighRiskCheckbox = document.getElementById("block-high-risk") as HTMLInputElement;
 const activityLogEl = document.getElementById("activity-log") as HTMLUListElement;
 const actionToastEl = document.getElementById("action-toast") as HTMLDivElement;
 
@@ -64,9 +66,15 @@ function render(state: PanelState): void {
     handoverCard.classList.add("hidden");
   }
 
-  scopeModeSelect.value = state.scopeMode;
-  budgetInput.value = String(state.maxActionsPerMinute ?? 0);
-  blockHighRiskCheckbox.checked = Boolean(state.blockHighRisk);
+  if (state.capabilities) {
+    const cap = state.capabilities;
+    const lines = [
+      `ID: ${cap.extensionId || "n/a"} (v${cap.version}) · Permissions: ${cap.permissions.length}`,
+      `file:// 访问: ${cap.fileSchemeAllowed ? "已开启" : "未开启 (请在 chrome://extensions 中打开)"}`,
+      `无痕模式: ${cap.incognitoAllowed ? "已开启" : "未开启 (请在 chrome://extensions 中打开)"}`,
+    ];
+    capSummaryEl.textContent = lines.join(" | ");
+  }
 
   tabListEl.innerHTML = "";
   for (const tab of state.tabs) {
@@ -78,7 +86,7 @@ function render(state: PanelState): void {
 
     const title = document.createElement("div");
     title.className = "tab-title";
-    title.textContent = `${tab.active ? "● " : ""}${tab.title || `Tab #${tab.tabId}`}`;
+    title.textContent = `${tab.active ? "● " : ""}[#${tab.tabId}] ${tab.title || `Tab #${tab.tabId}`}`;
 
     const url = document.createElement("div");
     url.className = "tab-url";
@@ -86,21 +94,7 @@ function render(state: PanelState): void {
 
     meta.appendChild(title);
     meta.appendChild(url);
-
-    const btn = document.createElement("button");
-    btn.className = tab.authorized ? "btn-link" : "btn btn-secondary";
-    btn.style.flex = "0 0 auto";
-    btn.textContent = tab.authorized ? "移出分组" : "授权";
-    btn.addEventListener("click", async () => {
-      await sendPanelMessage({
-        type: tab.authorized ? "wb_panel_unauthorize_tab" : "wb_panel_authorize_tab",
-        tabId: tab.tabId,
-      });
-      await refreshState();
-    });
-
     li.appendChild(meta);
-    li.appendChild(btn);
     tabListEl.appendChild(li);
   }
 
@@ -138,15 +132,6 @@ document.getElementById("btn-refresh")?.addEventListener("click", () => {
   void refreshState();
 });
 
-scopeModeSelect.addEventListener("change", async () => {
-  await sendPanelMessage({
-    type: "wb_panel_set_auth_mode",
-    mode: scopeModeSelect.value,
-  });
-  showToast(`已切换授权策略：${scopeModeSelect.value}`);
-  await refreshState();
-});
-
 document.getElementById("btn-share-active")?.addEventListener("click", async () => {
   const activeTab = latestState?.tabs.find((t) => t.active) ?? latestState?.tabs[0];
   if (!activeTab) {
@@ -158,23 +143,6 @@ document.getElementById("btn-share-active")?.addEventListener("click", async () 
     tabId: activeTab.tabId,
   });
   showToast(`已共享标签页 #${activeTab.tabId} 上下文至 Agent`);
-  await refreshState();
-});
-
-document.getElementById("btn-reset-circuit")?.addEventListener("click", async () => {
-  await sendPanelMessage({ type: "wb_panel_reset_circuit" });
-  showToast("已解除风控熔断器");
-  await refreshState();
-});
-
-document.getElementById("btn-save-security")?.addEventListener("click", async () => {
-  const maxPerMin = Number.parseInt(budgetInput.value, 10) || 0;
-  await sendPanelMessage({
-    type: "wb_panel_update_budget",
-    maxActionsPerMinute: Math.max(0, maxPerMin),
-    blockHighRisk: blockHighRiskCheckbox.checked,
-  });
-  showToast("安全策略已同步至 GhostPilot");
   await refreshState();
 });
 

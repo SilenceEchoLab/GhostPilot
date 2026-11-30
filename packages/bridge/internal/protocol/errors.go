@@ -26,14 +26,10 @@ const (
 	ErrOSInputFailed      = "ERR_OS_INPUT_FAILED"
 	ErrInternal           = "ERR_INTERNAL"
 
-	// P0/P1 extended security & reliability error codes
-	ErrRiskCircuitOpen   = "ERR_RISK_CIRCUIT_OPEN"
-	ErrTabNotAuthorized  = "ERR_TAB_NOT_AUTHORIZED"
-	ErrElementObscured   = "ERR_ELEMENT_OBSCURED"
-	ErrHITLRejected      = "ERR_HITL_REJECTED"
-	ErrUploadPathDenied  = "ERR_UPLOAD_PATH_DENIED"
-	ErrBudgetExceeded    = "ERR_BUDGET_EXCEEDED"
-	ErrCanceled          = "ERR_CANCELED"
+	// Extended reliability error codes
+	ErrElementObscured = "ERR_ELEMENT_OBSCURED"
+	ErrCanceled        = "ERR_CANCELED"
+	ErrUnsupported     = "ERR_UNSUPPORTED"
 )
 
 // DefaultLLMHint returns an actionable self-correction hint for LLM agents.
@@ -43,22 +39,12 @@ func DefaultLLMHint(code string) string {
 		return "Element or snapshotId is stale. Call browser_snapshot to refresh element IDs before retrying."
 	case ErrElementObscured:
 		return "Target element is obscured by an overlay or modal. Take a screenshot (includeScreenshot=true) to inspect and dismiss the blocker first."
-	case ErrRiskCircuitOpen:
-		return "Anti-bot risk circuit breaker is OPEN for this domain. Do NOT retry automated clicks; call browser_handover to ask the human operator to resolve the challenge."
-	case ErrTabNotAuthorized:
-		return "Tab is outside the authorized Agent Workspace scope. Ask the user to authorize the tab or open a new tab via browser_tabs."
-	case ErrHITLRejected:
-		return "High-risk action was rejected by the user or security policy. Do NOT retry automatically."
-	case ErrUploadPathDenied:
-		return "Requested upload file path is blocked by local path security policy. Verify the file is inside an allowed workspace directory."
-	case ErrBudgetExceeded:
-		return "Per-minute action budget exceeded for this domain. Pause briefly or ask the user to raise the budget in the Side Panel."
 	case ErrCDPDetached:
 		return "Debugger session was detached. Retry once or re-capture browser_snapshot."
 	case ErrRestrictedURL:
 		return "Cannot automate browser internal or restricted pages (chrome://, Web Store, etc.). Navigate to a regular web URL first."
 	case ErrNativeDisconnected:
-		return "Chrome extension is offline. Ask the user to ensure Chrome is running with the WorkBuddy extension enabled."
+		return "Chrome extension is offline. Ask the user to ensure Chrome is running with the GhostPilot extension enabled."
 	case ErrTimeout:
 		return "Operation timed out waiting for page stability. Inspect current state via browser_snapshot before retrying."
 	case ErrCanceled:
@@ -73,7 +59,7 @@ func DefaultRetryable(code string) bool {
 	switch code {
 	case ErrStaleElement, ErrCDPDetached, ErrTimeout, ErrElementObscured:
 		return true
-	case ErrHITLRejected, ErrRiskCircuitOpen, ErrTabNotAuthorized, ErrUploadPathDenied, ErrRestrictedURL, ErrInvalidParams, ErrCanceled:
+	case ErrRestrictedURL, ErrInvalidParams, ErrCanceled:
 		return false
 	default:
 		return false

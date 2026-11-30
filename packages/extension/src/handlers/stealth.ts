@@ -70,6 +70,8 @@ export async function handleStealthSnapshot(
     csResp = (await chrome.tabs.sendMessage(tabId, {
       type: "wb_stealth_snapshot",
       tabId,
+      viewportOnly: args.viewportOnly !== false,
+      sanitize: args.sanitize === true,
     })) as StealthSnapshotOutput | undefined;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -85,9 +87,6 @@ export async function handleStealthSnapshot(
       `Stealth snapshot returned invalid payload for tab ${tabId}`,
     );
   }
-
-  // Trigger risk scan best-effort (content script will emit risk_detected if matched)
-  void chrome.tabs.sendMessage(tabId, { type: "wb_scan_risk" }).catch(() => {});
 
   const result: SnapshotResult = {
     url: csResp.url || tab.url || "",
@@ -119,9 +118,15 @@ export async function handleStealthSnapshot(
         .catch(() => {});
     }
 
+    const capFormat = args.format === "jpeg" ? "jpeg" : "png";
+    const capQuality =
+      capFormat === "jpeg" && typeof args.quality === "number"
+        ? Math.max(1, Math.min(100, Math.round(args.quality)))
+        : undefined;
+
     let base64Data = "";
     try {
-      const dataUrl = await captureVisibleTabPng(tab.windowId);
+      const dataUrl = await captureVisibleTabImage(tab.windowId, capFormat, capQuality);
       base64Data = stripDataUrlPrefix(dataUrl);
     } finally {
       if (args.som) {
@@ -286,9 +291,6 @@ export async function handleStealthDiff(
     }
   }
 
-  // Trigger risk scan best-effort after action settles
-  void chrome.tabs.sendMessage(tabId, { type: "wb_scan_risk" }).catch(() => {});
-
   let urlAfter = urlBefore;
   try {
     const afterTab = await chrome.tabs.get(tabId);
@@ -308,12 +310,50 @@ export async function handleStealthDiff(
   };
 }
 
-function captureVisibleTabPng(windowId?: number): Promise<string> {
+export async function handleStealthSelectOption(
+  tabId: number,
+  args: { elementId?: number; value?: string; text?: string },
+): Promise<{ ok: true }> {
+  await getValidatedTab(tabId);
+  if (typeof args.elementId !== "number") {
+    throw new ExtensionError("ERR_INVALID_PARAMS", "stealth_select_option requires numeric elementId");
+  }
+  const desired = args.value ?? args.text ?? "";
+  let resp: { ok?: boolean; errorCode?: string; errorMessage?: string } | undefined;
+  try {
+    resp = (await chrome.tabs.sendMessage(tabId, {
+      type: "wb_stealth_select_option",
+      elementId: args.elementId,
+      desired,
+    })) as { ok?: boolean; errorCode?: string; errorMessage?: string } | undefined;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ExtensionError("ERR_INTERNAL", `Stealth select_option failed on tab ${tabId}: ${msg}`);
+  }
+  if (!resp?.ok) {
+    throw new ExtensionError(
+      (resp?.errorCode as ExtensionError["code"]) ?? "ERR_STALE_ELEMENT",
+      resp?.errorMessage ?? "Stealth select_option failed",
+    );
+  }
+  return { ok: true };
+}
+
+function captureVisibleTabImage(
+  windowId?: number,
+  format: "png" | "jpeg" = "png",
+  quality?: number,
+): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (typeof chrome === "undefined" || typeof chrome.tabs?.captureVisibleTab !== "function") {
       reject(new ExtensionError("ERR_INTERNAL", "chrome.tabs.captureVisibleTab is unavailable"));
       return;
     }
+
+    const opts: { format: "png" | "jpeg"; quality?: number } = {
+      format,
+      ...(quality !== undefined ? { quality } : {}),
+    };
 
     let settled = false;
     const done = (err: unknown, dataUrl?: string) => {
@@ -329,14 +369,14 @@ function captureVisibleTabPng(windowId?: number): Promise<string> {
     try {
       const maybePromise = (
         windowId !== undefined
-          ? chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (url) => {
+          ? chrome.tabs.captureVisibleTab(windowId, opts, (url: string) => {
               if (chrome.runtime?.lastError) {
                 done(new Error(chrome.runtime.lastError.message ?? "captureVisibleTab failed"));
               } else {
                 done(null, url);
               }
             })
-          : chrome.tabs.captureVisibleTab({ format: "png" }, (url) => {
+          : chrome.tabs.captureVisibleTab(opts, (url: string) => {
               if (chrome.runtime?.lastError) {
                 done(new Error(chrome.runtime.lastError.message ?? "captureVisibleTab failed"));
               } else {

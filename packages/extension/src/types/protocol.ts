@@ -48,13 +48,9 @@ export const ERROR_CODES = [
   "ERR_HANDOVER_CANCELED",
   "ERR_OS_INPUT_FAILED",
   "ERR_INTERNAL",
-  "ERR_RISK_CIRCUIT_OPEN",
-  "ERR_TAB_NOT_AUTHORIZED",
   "ERR_ELEMENT_OBSCURED",
-  "ERR_HITL_REJECTED",
-  "ERR_UPLOAD_PATH_DENIED",
-  "ERR_BUDGET_EXCEEDED",
   "ERR_CANCELED",
+  "ERR_UNSUPPORTED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -73,22 +69,12 @@ export function defaultLLMHint(code: ErrorCode): string | undefined {
       return "Element or snapshotId is stale. Call browser_snapshot to refresh element IDs before retrying.";
     case "ERR_ELEMENT_OBSCURED":
       return "Target element is obscured by an overlay or modal. Take a screenshot (includeScreenshot=true) to inspect and dismiss the blocker first.";
-    case "ERR_RISK_CIRCUIT_OPEN":
-      return "Anti-bot risk circuit breaker is OPEN for this domain. Do NOT retry automated clicks; call browser_handover to ask the human operator to resolve the challenge.";
-    case "ERR_TAB_NOT_AUTHORIZED":
-      return "Tab is outside the authorized Agent Workspace scope. Ask the user to authorize the tab or open a new tab via browser_tabs.";
-    case "ERR_HITL_REJECTED":
-      return "High-risk action was rejected by the user or security policy. Do NOT retry automatically.";
-    case "ERR_UPLOAD_PATH_DENIED":
-      return "Requested upload file path is blocked by local path security policy.";
-    case "ERR_BUDGET_EXCEEDED":
-      return "Per-minute action budget exceeded for this domain. Pause briefly or ask the user to raise the budget in the Side Panel.";
     case "ERR_CDP_DETACHED":
       return "Debugger session was detached. Retry once or re-capture browser_snapshot.";
     case "ERR_RESTRICTED_URL":
       return "Cannot automate browser internal or restricted pages (chrome://, Web Store, etc.). Navigate to a regular web URL first.";
     case "ERR_NATIVE_DISCONNECTED":
-      return "Chrome extension is offline. Ensure Chrome is running with the WorkBuddy extension enabled.";
+      return "Chrome extension is offline. Ensure Chrome is running with the GhostPilot extension enabled.";
     case "ERR_TIMEOUT":
       return "Operation timed out waiting for page stability. Inspect current state via browser_snapshot before retrying.";
     case "ERR_CANCELED":
@@ -218,23 +204,32 @@ export type NativeAction =
   | "handover"
   | "stealth_resolve"
   | "stealth_diff"
+  | "stealth_select_option"
+  | "wait_for"
   | "scan_virtual_list"
-  | "extract_content";
+  | "extract_content"
+  | "windows"
+  | "cookies"
+  | "storage"
+  | "downloads"
+  | "history"
+  | "bookmarks"
+  | "clipboard"
+  | "intercept"
+  | "query"
+  | "console"
+  | "capabilities";
 
 export type NativeEventName =
-  | "risk_detected"
   | "handover_requested"
   | "tabs_changed"
   | "context_shared"
   | "download_updated"
-  | "risk_circuit_reset"
-  | "budget_updated"
   | "debugger_detached";
 
 export type NativeControlAction =
   | "detach_all"
-  | "cancel_request"
-  | "risk_circuit";
+  | "cancel_request";
 
 export interface NativeRequest<
   TAction extends NativeAction = NativeAction,
@@ -348,6 +343,10 @@ export interface SnapshotElement {
   scrollable?: ScrollableAxes;
   unreliableText?: boolean;
   obscuredBy?: string;
+  disabled?: boolean;
+  checked?: boolean;
+  selected?: boolean;
+  expanded?: boolean;
 }
 
 export interface TransientEvent {
@@ -405,6 +404,7 @@ export interface SnapshotArgs {
   som?: boolean;
   mode?: ExecutionMode;
   viewportOnly?: boolean;
+  fullPage?: boolean;
   format?: "png" | "webp" | "jpeg";
   quality?: number;
   clip?: ClipRegion;
@@ -439,10 +439,14 @@ export type InteractOp =
   | "clear_and_type"
   | "select_option"
   | "scroll"
+  | "scroll_into_view"
   | "drag"
   | "press_key"
   | "handle_dialog"
-  | "wait_ms";
+  | "wait_ms"
+  | "wait_for";
+
+export type InteractWaitState = "visible" | "hidden" | "attached" | "detached";
 
 export interface InteractStep {
   op: InteractOp;
@@ -459,6 +463,10 @@ export interface InteractStep {
   accept?: boolean;
   promptText?: string;
   durationMs?: number;
+  selector?: string;
+  waitText?: string;
+  waitState?: InteractWaitState;
+  urlContains?: string;
 }
 
 export interface InteractArgs {
@@ -479,6 +487,10 @@ export interface InteractArgs {
   accept?: boolean;
   promptText?: string;
   durationMs?: number;
+  selector?: string;
+  waitText?: string;
+  waitState?: "visible" | "hidden" | "attached" | "detached";
+  urlContains?: string;
   timeoutMs?: number;
   mode?: ExecutionMode;
   returnSnapshot?: boolean;
@@ -500,6 +512,8 @@ export interface EvalJSArgs {
   tabId: number;
   expression: string;
   frameId?: string;
+  awaitPromise?: boolean;
+  mode?: ExecutionMode;
 }
 
 export interface EvalJsResult {
@@ -550,6 +564,7 @@ export type TabsAction =
   | "navigate"
   | "back"
   | "reload"
+  | "restore_closed"
   | "authorize"
   | "unauthorize";
 
@@ -557,6 +572,7 @@ export interface TabsArgs {
   action: TabsAction;
   url?: string;
   tabId?: number;
+  sessionId?: string;
 }
 
 export interface TabInfo {
@@ -658,11 +674,12 @@ export interface ScanVirtualListResult {
 }
 
 // 10. browser_extract_content (P2)
-export type ExtractScope = "main_content" | "user_selection" | "tables";
+export type ExtractScope = "main_content" | "user_selection" | "tables" | "html" | "links";
 
 export interface ExtractContentArgs {
   tabId: number;
   scope: ExtractScope;
+  selector?: string;
   maxChars?: number;
   tableFormat?: "markdown" | "csv";
   wrapUntrusted?: boolean;
@@ -687,6 +704,178 @@ export interface ExtractContentResult {
 }
 
 // ============================================================================
+// Expanded Full-Permission Browser & Viewing/Control Payloads
+// ============================================================================
+
+export interface StealthSelectOptionArgs {
+  tabId: number;
+  elementId: number;
+  value?: string;
+  text?: string;
+}
+
+export interface WaitForArgs {
+  tabId: number;
+  selector?: string;
+  waitText?: string;
+  waitState?: InteractWaitState;
+  urlContains?: string;
+  timeoutMs?: number;
+}
+
+export interface WindowsArgs {
+  action: "list" | "get" | "create" | "update" | "close";
+  windowId?: number;
+  url?: string;
+  urls?: string[];
+  incognito?: boolean;
+  state?: "normal" | "minimized" | "maximized" | "fullscreen" | "locked-fullscreen";
+  type?: "normal" | "popup" | "panel";
+  focused?: boolean;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface CookiesArgs {
+  action: "list" | "get" | "set" | "remove" | "clear";
+  url?: string;
+  domain?: string;
+  name?: string;
+  value?: string;
+  path?: string;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: chrome.cookies.SameSiteStatus;
+  expirationDate?: number;
+  storeId?: string;
+}
+
+export interface StorageArgs {
+  action: "get" | "set" | "remove" | "clear" | "clear_browsing_data";
+  tabId?: number;
+  storageType?: "local" | "session";
+  key?: string;
+  value?: string;
+  origins?: string[];
+  dataTypes?: string[];
+  sinceMs?: number;
+}
+
+export interface DownloadsArgs {
+  action: "list" | "download" | "pause" | "resume" | "cancel" | "open" | "show" | "erase" | "remove_file";
+  downloadId?: number;
+  url?: string;
+  filename?: string;
+  conflictAction?: chrome.downloads.FilenameConflictAction;
+  saveAs?: boolean;
+  limit?: number;
+}
+
+export interface HistoryArgs {
+  action: "search" | "add" | "delete_url" | "delete_range" | "delete_all";
+  text?: string;
+  url?: string;
+  startTime?: number;
+  endTime?: number;
+  maxResults?: number;
+}
+
+export interface BookmarksArgs {
+  action: "get_tree" | "search" | "create" | "update" | "remove";
+  id?: string;
+  parentId?: string;
+  query?: string;
+  title?: string;
+  url?: string;
+  index?: number;
+}
+
+export interface ClipboardArgs {
+  action: "read" | "write";
+  text?: string;
+  tabId?: number;
+}
+
+export interface InterceptArgs {
+  action: "list" | "add_rule" | "remove_rule" | "clear";
+  ruleId?: number;
+  urlFilter?: string;
+  regexFilter?: string;
+  resourceTypes?: string[];
+  ruleAction?: "block" | "redirect" | "modifyHeaders" | "allow";
+  redirectUrl?: string;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  priority?: number;
+}
+
+export interface QueryArgs {
+  tabId: number;
+  selector?: string;
+  text?: string;
+  limit?: number;
+  includeHtml?: boolean;
+  computedStyles?: string[];
+}
+
+export interface QueryElementInfo {
+  index: number;
+  tag: string;
+  id?: string;
+  className?: string;
+  role?: string;
+  text: string;
+  value?: string;
+  href?: string;
+  rect?: BoundingBox;
+  visible: boolean;
+  attributes: Record<string, string>;
+  styles?: Record<string, string>;
+  outerHTML?: string;
+}
+
+export interface QueryResult {
+  url: string;
+  totalMatched: number;
+  elements: QueryElementInfo[];
+}
+
+export type ConsoleLevel = "log" | "info" | "warn" | "error" | "debug";
+
+export interface ConsoleEntry {
+  level: ConsoleLevel;
+  text: string;
+  timestamp: number;
+  source?: string;
+  line?: number;
+}
+
+export interface ConsoleArgs {
+  tabId: number;
+  action: "list" | "clear" | "enable";
+  level?: "all" | ConsoleLevel;
+  limit?: number;
+}
+
+export interface ConsoleResult {
+  entries?: ConsoleEntry[];
+  ok: boolean;
+}
+
+export interface CapabilitiesResult {
+  extensionId: string;
+  version: string;
+  incognitoAllowed: boolean;
+  fileSchemeAllowed: boolean;
+  permissions: string[];
+  hostPermissions: string[];
+  chromeRestrictedPrefixes: readonly string[];
+  warnings: string[];
+}
+
+// ============================================================================
 // Typed Action Maps
 // ============================================================================
 
@@ -700,8 +889,21 @@ export interface ActionPayloadMap {
   handover: HandoverCommandPayload;
   stealth_resolve: StealthResolveArgs;
   stealth_diff: StealthDiffArgs;
+  stealth_select_option: StealthSelectOptionArgs;
+  wait_for: WaitForArgs;
   scan_virtual_list: ScanVirtualListArgs;
   extract_content: ExtractContentArgs;
+  windows: WindowsArgs;
+  cookies: CookiesArgs;
+  storage: StorageArgs;
+  downloads: DownloadsArgs;
+  history: HistoryArgs;
+  bookmarks: BookmarksArgs;
+  clipboard: ClipboardArgs;
+  intercept: InterceptArgs;
+  query: QueryArgs;
+  console: ConsoleArgs;
+  capabilities: Record<string, never>;
 }
 
 export interface ActionResultMap {
@@ -714,8 +916,21 @@ export interface ActionResultMap {
   handover: { ok: boolean } | HandoverResult;
   stealth_resolve: StealthResolveResult;
   stealth_diff: ActionDiff;
+  stealth_select_option: InteractResult;
+  wait_for: InteractResult;
   scan_virtual_list: ScanVirtualListResult;
   extract_content: ExtractContentResult;
+  windows: unknown;
+  cookies: unknown;
+  storage: unknown;
+  downloads: unknown;
+  history: unknown;
+  bookmarks: unknown;
+  clipboard: unknown;
+  intercept: unknown;
+  query: unknown;
+  console: unknown;
+  capabilities: CapabilitiesResult;
 }
 
 // ============================================================================
@@ -760,14 +975,26 @@ const VALID_ACTIONS: ReadonlySet<string> = new Set<NativeAction>([
   "handover",
   "stealth_resolve",
   "stealth_diff",
+  "stealth_select_option",
+  "wait_for",
   "scan_virtual_list",
   "extract_content",
+  "windows",
+  "cookies",
+  "storage",
+  "downloads",
+  "history",
+  "bookmarks",
+  "clipboard",
+  "intercept",
+  "query",
+  "console",
+  "capabilities",
 ]);
 
 const VALID_CONTROL_ACTIONS: ReadonlySet<string> = new Set<NativeControlAction>([
   "detach_all",
   "cancel_request",
-  "risk_circuit",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

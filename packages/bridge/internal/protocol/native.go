@@ -18,36 +18,45 @@ const (
 
 // Native request action names
 const (
-	ActionSnapshot           = "snapshot"
-	ActionInteract           = "interact"
-	ActionEvalJS             = "eval_js"
-	ActionNetwork            = "network"
-	ActionUpload             = "upload"
-	ActionTabs               = "tabs"
-	ActionHandover           = "handover"
-	ActionStealthResolve     = "stealth_resolve"
-	ActionStealthDiff        = "stealth_diff"
-	ActionScanVirtualList    = "scan_virtual_list"
-	ActionExtractContent     = "extract_content"
+	ActionSnapshot            = "snapshot"
+	ActionInteract            = "interact"
+	ActionEvalJS              = "eval_js"
+	ActionNetwork             = "network"
+	ActionUpload              = "upload"
+	ActionTabs                = "tabs"
+	ActionHandover            = "handover"
+	ActionStealthResolve      = "stealth_resolve"
+	ActionStealthDiff         = "stealth_diff"
+	ActionStealthSelectOption = "stealth_select_option"
+	ActionWaitFor             = "wait_for"
+	ActionScanVirtualList     = "scan_virtual_list"
+	ActionExtractContent      = "extract_content"
+	ActionWindows             = "windows"
+	ActionCookies             = "cookies"
+	ActionStorage             = "storage"
+	ActionDownloads           = "downloads"
+	ActionHistory             = "history"
+	ActionBookmarks           = "bookmarks"
+	ActionClipboard           = "clipboard"
+	ActionIntercept           = "intercept"
+	ActionQuery               = "query"
+	ActionConsole             = "console"
+	ActionCapabilities        = "capabilities"
 )
 
 // Native async event names
 const (
-	EventRiskDetected       = "risk_detected"
-	EventHandoverRequested  = "handover_requested"
-	EventTabsChanged        = "tabs_changed"
-	EventContextShared      = "context_shared"
-	EventDownloadUpdated    = "download_updated"
-	EventRiskCircuitReset   = "risk_circuit_reset"
-	EventBudgetUpdated      = "budget_updated"
-	EventDebuggerDetached   = "debugger_detached"
+	EventHandoverRequested = "handover_requested"
+	EventTabsChanged       = "tabs_changed"
+	EventContextShared     = "context_shared"
+	EventDownloadUpdated   = "download_updated"
+	EventDebuggerDetached  = "debugger_detached"
 )
 
 // Native control action names
 const (
-	ControlDetachAll      = "detach_all"
-	ControlCancelRequest  = "cancel_request"
-	ControlRiskCircuit    = "risk_circuit"
+	ControlDetachAll     = "detach_all"
+	ControlCancelRequest = "cancel_request"
 )
 
 // NativeMessage is a sealed union implemented by all 7 Chrome Native Messaging frame structs.
@@ -206,7 +215,10 @@ func isValidNativeAction(action string) bool {
 	switch action {
 	case ActionSnapshot, ActionInteract, ActionEvalJS, ActionNetwork, ActionUpload,
 		ActionTabs, ActionHandover, ActionStealthResolve, ActionStealthDiff,
-		ActionScanVirtualList, ActionExtractContent:
+		ActionStealthSelectOption, ActionWaitFor, ActionScanVirtualList, ActionExtractContent,
+		ActionWindows, ActionCookies, ActionStorage, ActionDownloads,
+		ActionHistory, ActionBookmarks, ActionClipboard, ActionIntercept,
+		ActionQuery, ActionConsole, ActionCapabilities:
 		return true
 	default:
 		return false
@@ -215,7 +227,7 @@ func isValidNativeAction(action string) bool {
 
 func isValidControlAction(action string) bool {
 	switch action {
-	case ControlDetachAll, ControlCancelRequest, ControlRiskCircuit:
+	case ControlDetachAll, ControlCancelRequest:
 		return true
 	default:
 		return false

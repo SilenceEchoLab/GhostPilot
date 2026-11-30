@@ -16,7 +16,17 @@ const EXPECTED_TOOLS = [
   "browser_tabs",
   "browser_handover",
   "browser_scan_virtual_list",
-  "browser_extract_content"
+  "browser_extract_content",
+  "browser_windows",
+  "browser_cookies",
+  "browser_storage",
+  "browser_downloads",
+  "browser_history",
+  "browser_bookmarks",
+  "browser_clipboard",
+  "browser_intercept",
+  "browser_query",
+  "browser_console"
 ] as const;
 
 describe.skipIf(resolveE2EMode() === "selfcheck")(
@@ -60,7 +70,7 @@ describe.skipIf(resolveE2EMode() === "selfcheck")(
       }
     });
 
-    it("T1.3 lists all 7 Phase-1 MCP tools with valid JSON Schema definitions", async () => {
+    it("T1.3 lists all 19 MCP tools with valid JSON Schema definitions", async () => {
       const { mcp } = spawnBridge();
       try {
         await mcp.initialize();

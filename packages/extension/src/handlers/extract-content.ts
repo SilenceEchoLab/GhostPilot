@@ -1,10 +1,10 @@
 /**
- * Structured Content Extractor (P2) — extracts clean main_content (Markdown),
- * user_selection, or tables (<table> / ARIA grid as Markdown or CSV), sanitized
- * against indirect prompt injection and wrapped in random nonce boundaries.
+ * Structured Content Extractor — extracts main_content (Markdown),
+ * user_selection, tables (Markdown/CSV), raw html, or page links.
+ * Returns raw unredacted content by default; boundary nonce wrapping is opt-in.
  */
 import { isRestrictedUrl } from "../cdp-manager";
-import { sanitizePageText, wrapUntrustedPageData } from "../perception/sanitizer";
+import { wrapUntrustedPageData } from "../perception/sanitizer";
 import {
   ExtensionError,
   type ExtractContentArgs,
@@ -17,6 +17,8 @@ const VALID_SCOPES = new Set<ExtractScope>([
   "main_content",
   "user_selection",
   "tables",
+  "html",
+  "links",
 ]);
 
 interface PageExtractionPayload {
@@ -33,7 +35,7 @@ export async function handleExtractContent(
   if (!args || !VALID_SCOPES.has(args.scope)) {
     throw new ExtensionError(
       "ERR_INVALID_PARAMS",
-      `browser_extract_content requires scope in (main_content, user_selection, tables); got ${String(args?.scope)}`,
+      `browser_extract_content requires scope in (main_content, user_selection, tables, html, links); got ${String(args?.scope)}`,
     );
   }
 
@@ -49,15 +51,16 @@ export async function handleExtractContent(
     );
   }
 
-  const maxChars = Math.max(500, Math.min(100_000, Math.round(args.maxChars ?? 24_000)));
+  const maxChars = Math.max(500, Math.min(200_000, Math.round(args.maxChars ?? 24_000)));
   const tableFormat = args.tableFormat === "csv" ? "csv" : "markdown";
-  const wrapUntrusted = args.wrapUntrusted !== false;
+  const wrapUntrusted = args.wrapUntrusted === true;
+  const selector = typeof args.selector === "string" && args.selector.trim() ? args.selector.trim() : undefined;
 
   const execRes = await chrome.scripting.executeScript({
     target: { tabId },
     world: "ISOLATED",
     func: extractInPage,
-    args: [args.scope, tableFormat],
+    args: [args.scope, tableFormat, selector ?? null],
   });
 
   const raw = execRes?.[0]?.result as PageExtractionPayload | undefined;
@@ -65,12 +68,15 @@ export async function handleExtractContent(
     throw new ExtensionError("ERR_INTERNAL", `Content extraction returned empty result for tab ${tabId}`);
   }
 
-  let cleanContent = raw.content
-    .split("\n")
-    .map((line) => sanitizePageText(line))
-    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && arr[idx - 1].length > 0))
-    .join("\n")
-    .trim();
+  let cleanContent =
+    args.scope === "html"
+      ? raw.content
+      : raw.content
+          .split("\n")
+          .map((line) => line.trimEnd())
+          .filter((line, idx, arr) => line.length > 0 || (idx > 0 && arr[idx - 1].length > 0))
+          .join("\n")
+          .trim();
 
   let truncated = false;
   if (cleanContent.length > maxChars) {
@@ -80,11 +86,6 @@ export async function handleExtractContent(
 
   const tables = raw.tables.map((t) => ({
     ...t,
-    ...(t.caption ? { caption: sanitizePageText(t.caption) } : {}),
-    content: t.content
-      .split("\n")
-      .map((line) => sanitizePageText(line))
-      .join("\n"),
   }));
 
   let dataBoundaryNonce: string | undefined;
@@ -96,7 +97,7 @@ export async function handleExtractContent(
 
   return {
     url: raw.url || tab.url || url,
-    title: sanitizePageText(raw.title || tab.title || ""),
+    title: raw.title || tab.title || "",
     scope: args.scope,
     content: cleanContent,
     ...(tables.length > 0 ? { tables } : {}),
@@ -109,6 +110,7 @@ export async function handleExtractContent(
 export function extractInPage(
   scope: ExtractScope,
   tableFormat: "markdown" | "csv",
+  selector?: string | null,
 ): PageExtractionPayload {
   const url = typeof location !== "undefined" ? location.href : "";
   const title = typeof document !== "undefined" ? document.title : "";
@@ -162,9 +164,36 @@ export function extractInPage(
     return { url, title, content: sel.trim(), tables: [] };
   }
 
+  const scopeRoot = selector ? document.querySelector(selector) : null;
+
+  if (scope === "html") {
+    const target = scopeRoot ?? document.documentElement;
+    return {
+      url,
+      title,
+      content: target ? target.outerHTML : "",
+      tables: [],
+    };
+  }
+
+  if (scope === "links") {
+    const container = scopeRoot ?? document;
+    const anchors = Array.from(container.querySelectorAll("a[href]"));
+    const linkLines: string[] = [];
+    for (const a of anchors) {
+      if (!isVisible(a)) continue;
+      const href = (a as HTMLAnchorElement).href || a.getAttribute("href") || "";
+      if (!href) continue;
+      const text = (a.textContent ?? "").replace(/\s+/g, " ").trim() || href;
+      linkLines.push(`- [${text}](${href})`);
+    }
+    return { url, title, content: linkLines.join("\n"), tables: [] };
+  }
+
   if (scope === "tables") {
     const tables: ExtractedTable[] = [];
-    const tableEls = Array.from(document.querySelectorAll('table, [role="grid"], [role="table"]'));
+    const container = scopeRoot ?? document;
+    const tableEls = Array.from(container.querySelectorAll('table, [role="grid"], [role="table"]'));
     for (const el of tableEls) {
       if (!isVisible(el)) continue;
       const rows: string[][] = [];
@@ -214,6 +243,7 @@ export function extractInPage(
 
   // scope === "main_content"
   const root =
+    scopeRoot ??
     document.querySelector("main") ??
     document.querySelector("article") ??
     document.querySelector('[role="main"]') ??

@@ -45,7 +45,24 @@ export type NativeAction =
   | "network"
   | "upload"
   | "tabs"
-  | "handover";
+  | "handover"
+  | "stealth_resolve"
+  | "stealth_diff"
+  | "stealth_select_option"
+  | "wait_for"
+  | "scan_virtual_list"
+  | "extract_content"
+  | "windows"
+  | "cookies"
+  | "storage"
+  | "downloads"
+  | "history"
+  | "bookmarks"
+  | "clipboard"
+  | "intercept"
+  | "query"
+  | "console"
+  | "capabilities";
 
 export interface NativeRequestFrame {
   type: "req";

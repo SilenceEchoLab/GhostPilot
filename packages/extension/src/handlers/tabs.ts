@@ -162,6 +162,20 @@ export async function handleTabs(
       await cdp?.detach(args.tabId);
       return { ok: true };
     }
+    case "restore_closed": {
+      if (typeof chrome.sessions?.restore !== "function") {
+        throw new ExtensionError(
+          "ERR_UNSUPPORTED",
+          "chrome.sessions.restore API is unavailable in this environment",
+        );
+      }
+      const restored = await chrome.sessions.restore(args.sessionId);
+      const restoredTab = restored?.tab ?? restored?.window?.tabs?.[0];
+      return {
+        ...(restoredTab ? { tab: tabToInfo(restoredTab, auth) } : {}),
+        ok: true,
+      };
+    }
     default:
       throw new ExtensionError(
         "ERR_INVALID_PARAMS",

@@ -40,12 +40,32 @@ export interface StealthResolveOutput {
   errorMessage?: string;
 }
 
+export interface CaptureStealthOptions {
+  viewportOnly?: boolean;
+  sanitize?: boolean;
+}
+
 export interface StealthRegistry {
-  captureSnapshot: (doc: Document, win: Window, tabId: number) => StealthSnapshotOutput;
+  captureSnapshot: (
+    doc: Document,
+    win: Window,
+    tabId: number,
+    options?: CaptureStealthOptions,
+  ) => StealthSnapshotOutput;
   resolveElement: (
     elementId: number,
     options?: { scrollIntoView?: boolean },
   ) => { ok: true; rect: TargetRect } | { ok: false; message: string };
+  selectOption: (
+    elementId: number,
+    desired: string,
+  ) =>
+    | { ok: true }
+    | {
+        ok: false;
+        errorCode: "ERR_STALE_ELEMENT" | "ERR_NOT_FOUND" | "ERR_INVALID_PARAMS";
+        message: string;
+      };
   getElement: (elementId: number) => Element | undefined;
   getElementId: (el: Element) => number | undefined;
   clear: () => void;
@@ -524,13 +544,59 @@ export function createStealthRegistry(): StealthRegistry {
     return elementToId.get(el);
   }
 
-  function captureSnapshot(
+function isElementHiddenOrClipped(
+  box: BoundingBox,
+  clipRect: BoundingBox | null,
+): boolean {
+  if (!clipRect) return false;
+  const x1 = Math.max(box.x, clipRect.x);
+  const y1 = Math.max(box.y, clipRect.y);
+  const x2 = Math.min(box.x + box.width, clipRect.x + clipRect.width);
+  const y2 = Math.min(box.y + box.height, clipRect.y + clipRect.height);
+  return x2 - x1 <= 0 || y2 - y1 <= 0;
+}
+
+function intersectRects(a: BoundingBox | null, b: BoundingBox): BoundingBox {
+  if (!a) return b;
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
+}
+
+function isOverflowClip(val: string | undefined): boolean {
+  return val === "hidden" || val === "clip" || val === "scroll" || val === "auto";
+}
+
+function inferScrollableAxes(
+  el: Element,
+  style: CSSStyleDeclaration | null,
+): { x: boolean; y: boolean } | undefined {
+  if (!style) return undefined;
+  const ox = style.overflowX || style.overflow;
+  const oy = style.overflowY || style.overflow;
+  const sx = ox === "scroll" || (ox === "auto" && (el.scrollWidth ?? 0) > (el.clientWidth ?? 0) + 1);
+  const sy = oy === "scroll" || (oy === "auto" && (el.scrollHeight ?? 0) > (el.clientHeight ?? 0) + 1);
+  if (!sx && !sy) return undefined;
+  return { x: sx, y: sy };
+}
+
+function captureSnapshot(
     doc: Document,
     win: Window,
     tabId: number,
+    options: CaptureStealthOptions = {},
   ): StealthSnapshotOutput {
     clear();
 
+    const viewportOnly = options.viewportOnly !== false;
+    const shouldSanitize = options.sanitize === true;
     const metrics = getScreenMetrics(win);
     const vpWidth = metrics.innerWidth;
     const vpHeight = metrics.innerHeight;
@@ -557,6 +623,7 @@ export function createStealthRegistry(): StealthRegistry {
       frameChain: Element[],
       frameDepth: number,
       capturedAncestor: AncestorRecord | null,
+      clipRect: BoundingBox | null,
     ): void => {
       if (nextId >= MAX_ELEMENTS) return;
 
@@ -570,6 +637,7 @@ export function createStealthRegistry(): StealthRegistry {
       const vis = isElementVisible(el, style);
       if (vis.skipSubtree) return;
       if (
+        shouldSanitize &&
         style &&
         isInvisibleInjectionStyle({
           fontSize: style.fontSize,
@@ -602,6 +670,7 @@ export function createStealthRegistry(): StealthRegistry {
                   [...frameChain, el],
                   frameDepth + 1,
                   null,
+                  null,
                 );
               }
             } catch {
@@ -613,6 +682,22 @@ export function createStealthRegistry(): StealthRegistry {
       }
 
       let nextCapturedAncestor = capturedAncestor;
+      let childClipRect = clipRect;
+      if (
+        style &&
+        (isOverflowClip(style.overflowX || style.overflow) ||
+          isOverflowClip(style.overflowY || style.overflow))
+      ) {
+        const ancRect = el.getBoundingClientRect?.();
+        if (ancRect && ancRect.width > 0 && ancRect.height > 0) {
+          childClipRect = intersectRects(clipRect, {
+            x: round2(ancRect.left + offsetX),
+            y: round2(ancRect.top + offsetY),
+            width: round2(ancRect.width),
+            height: round2(ancRect.height),
+          });
+        }
+      }
 
       if (vis.visible) {
         const isCursorPointer =
@@ -625,6 +710,7 @@ export function createStealthRegistry(): StealthRegistry {
           const { interactive, isNativeOrAria } = isInteractiveElement(el, style);
           const isSemanticNonInteractive =
             !interactive && (HEADING_TAGS.has(tag) || tag === "IMG");
+          const scrollable = inferScrollableAxes(el, style);
 
           if (interactive || isSemanticNonInteractive) {
             const rawRect = el.getBoundingClientRect?.();
@@ -636,11 +722,31 @@ export function createStealthRegistry(): StealthRegistry {
                 height: round2(rawRect.height),
               };
 
-              if (!isOffscreen(box, vpWidth, vpHeight)) {
-                const name = sanitizePageText(extractElementName(el, currentDoc));
-                const value = sanitizePageText(extractElementValue(el));
+              const clippedOut = isElementHiddenOrClipped(box, clipRect);
+              const offscreen = viewportOnly && isOffscreen(box, vpWidth, vpHeight);
+              if (!clippedOut && !offscreen) {
+                const rawName = extractElementName(el, currentDoc);
+                const name = shouldSanitize ? sanitizePageText(rawName) : rawName;
+                const rawVal = extractElementValue(el);
+                const value = shouldSanitize ? sanitizePageText(rawVal) : rawVal;
                 const placeholder = collapseText(el.getAttribute?.("placeholder")) || undefined;
                 const href = extractHref(el);
+                const disabled =
+                  Boolean((el as HTMLButtonElement).disabled) ||
+                  el.getAttribute?.("aria-disabled") === "true";
+                const checked =
+                  (tag === "INPUT" && Boolean((el as HTMLInputElement).checked)) ||
+                  el.getAttribute?.("aria-checked") === "true";
+                const selected =
+                  el.getAttribute?.("aria-selected") === "true" ||
+                  (tag === "OPTION" && Boolean((el as HTMLOptionElement).selected));
+                const rawExpanded = el.getAttribute?.("aria-expanded");
+                const expanded =
+                  rawExpanded === "true"
+                    ? true
+                    : rawExpanded === "false"
+                      ? false
+                      : undefined;
 
                 // Deduplicate noisy non-native cursor:pointer children or overlapping
                 // sibling overlays with identical role + label (e.g. Geetest / SPA widgets)
@@ -682,6 +788,11 @@ export function createStealthRegistry(): StealthRegistry {
                     ...(value ? { value } : {}),
                     ...(placeholder ? { placeholder } : {}),
                     ...(href ? { href } : {}),
+                    ...(disabled ? { disabled: true } : {}),
+                    ...(checked ? { checked: true } : {}),
+                    ...(selected ? { selected: true } : {}),
+                    ...(expanded !== undefined ? { expanded } : {}),
+                    ...(scrollable ? { scrollable } : {}),
                     ...(frameId ? { frameId } : {}),
                     box,
                     ...(unreliableText ? { unreliableText: true } : {}),
@@ -695,6 +806,18 @@ export function createStealthRegistry(): StealthRegistry {
                     line += ` placeholder="${placeholder}"`;
                   }
                   if (href) line += ` href="${href}"`;
+                  if (disabled) line += ` [disabled]`;
+                  if (checked) line += ` [checked]`;
+                  if (selected) line += ` [selected]`;
+                  if (expanded !== undefined) {
+                    line += expanded ? ` [expanded]` : ` [collapsed]`;
+                  }
+                  if (scrollable) {
+                    const axes = [scrollable.x ? "x" : "", scrollable.y ? "y" : ""]
+                      .filter(Boolean)
+                      .join(",");
+                    line += ` [scrollable:${axes}]`;
+                  }
                   if (unreliableText) {
                     line += ` [unreliable_text]`;
                   }
@@ -707,6 +830,25 @@ export function createStealthRegistry(): StealthRegistry {
               }
             }
           }
+        }
+      }
+
+      // Walk open Shadow DOM children if present
+      const shadowChildren = el.shadowRoot?.children;
+      if (shadowChildren) {
+        for (let i = 0; i < shadowChildren.length; i++) {
+          if (nextId >= MAX_ELEMENTS) break;
+          walkElement(
+            shadowChildren[i],
+            currentDoc,
+            currentWin,
+            offsetX,
+            offsetY,
+            frameChain,
+            frameDepth,
+            nextCapturedAncestor,
+            childClipRect,
+          );
         }
       }
 
@@ -723,6 +865,7 @@ export function createStealthRegistry(): StealthRegistry {
             frameChain,
             frameDepth,
             nextCapturedAncestor,
+            childClipRect,
           );
         }
       }
@@ -730,7 +873,7 @@ export function createStealthRegistry(): StealthRegistry {
 
     const root = doc.body ?? doc.documentElement;
     if (root) {
-      walkElement(root, doc, win, 0, 0, [], 0, null);
+      walkElement(root, doc, win, 0, 0, [], 0, null, null);
     }
 
     return {
@@ -740,7 +883,7 @@ export function createStealthRegistry(): StealthRegistry {
       elementMap,
       metrics,
       ...(unreliableTextCount > 0 ? { unreliableTextCount } : {}),
-      dataBoundaryNonce: generateBoundaryNonce(),
+      ...(shouldSanitize ? { dataBoundaryNonce: generateBoundaryNonce() } : {}),
     };
   }
 
@@ -833,9 +976,58 @@ export function createStealthRegistry(): StealthRegistry {
     return { ok: true, rect };
   }
 
+  function selectOption(
+    elementId: number,
+    desired: string,
+  ):
+    | { ok: true }
+    | {
+        ok: false;
+        errorCode: "ERR_STALE_ELEMENT" | "ERR_NOT_FOUND" | "ERR_INVALID_PARAMS";
+        message: string;
+      } {
+    const el = idToElement.get(elementId)?.deref();
+    if (!el || el.isConnected === false) {
+      return {
+        ok: false,
+        errorCode: "ERR_STALE_ELEMENT",
+        message: `Stealth element ${elementId} not found or detached from DOM`,
+      };
+    }
+    if ((el.tagName ?? "").toUpperCase() !== "SELECT") {
+      return {
+        ok: false,
+        errorCode: "ERR_INVALID_PARAMS",
+        message: `Element ${elementId} is <${el.tagName?.toLowerCase()}>, not <select>`,
+      };
+    }
+    const sel = el as HTMLSelectElement;
+    const opts = Array.from(sel.options ?? []);
+    const match = opts.find(
+      (o) => o.value === desired || (o.textContent ?? "").trim() === desired,
+    );
+    if (!match) {
+      return {
+        ok: false,
+        errorCode: "ERR_NOT_FOUND",
+        message: `Option "${desired}" not found in <select>`,
+      };
+    }
+    sel.value = match.value;
+    match.selected = true;
+    const win = el.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : undefined);
+    const EventCtor = win?.Event ?? (typeof Event !== "undefined" ? Event : undefined);
+    if (EventCtor) {
+      sel.dispatchEvent(new EventCtor("input", { bubbles: true }));
+      sel.dispatchEvent(new EventCtor("change", { bubbles: true }));
+    }
+    return { ok: true };
+  }
+
   return {
     captureSnapshot,
     resolveElement,
+    selectOption,
     getElement,
     getElementId,
     clear,

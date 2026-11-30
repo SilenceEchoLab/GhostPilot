@@ -27,11 +27,11 @@ func TestHTTPServerStreamableMCPAndHealth(t *testing.T) {
 			},
 		},
 		resources: []protocol.ResourceDefinition{
-			{URI: protocol.ResourceURIRiskStatus, Name: "Risk Status", MimeType: "application/json"},
+			{URI: protocol.ResourceURICapabilities, Name: "Capabilities", MimeType: "application/json"},
 		},
 		readFn: func(ctx context.Context, uri string) (*protocol.ReadResourceResult, error) {
 			return &protocol.ReadResourceResult{
-				Contents: []protocol.ResourceContent{{URI: uri, MimeType: "application/json", Text: `{"openCircuits":[]}`}},
+				Contents: []protocol.ResourceContent{{URI: uri, MimeType: "application/json", Text: `{"incognitoAllowed":false}`}},
 			}, nil
 		},
 	}

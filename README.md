@@ -13,8 +13,10 @@
 - **即插即用单一交付**：
   - 支持 **Streamable HTTP**（`http://127.0.0.1:19222/mcp`）、**Legacy SSE**（`http://127.0.0.1:19222/sse`）与 **Stdio** 三种 MCP 传输。
   - 双击或运行 `ghostpilot.exe serve` 自动注册当前用户级 Chrome / Edge / Brave Native Messaging Host（`com.ghostpilot.bridge`）。
-- **安全与人机接管护栏**：
-  - Tab Group 工作区隔离、提示词注入清洗 + 随机 Nonce 边界、PUA/自定义字体混淆检测（`kanzhun` / `iboss` / 私有码点）、域级 1 分钟预算限制、只读风控熔断器与 **HITL 人工接管（`browser_handover`）**。
+- **全权限真机操控（19 个 MCP Tools）**：
+  - 放开所有内部权限、目录白名单、速率预算与熔断限制，赋予本地 Agent 与人类用户完全一致的浏览器操控权限（标签页、多窗口/无痕窗口、Cookies、Web Storage & 缓存清理、下载、历史、书签、剪贴板、`declarativeNetRequest` 网络拦截规则、Shadow DOM 深度查询与控制台日志采集）；仅保留 Chromium C++ 引擎自身安全边界（`chrome://` 等内部受限页，以及需用户在扩展详情页手动开启的 `file://` 与无痕模式开关，均可通过 `browser://capabilities` 实时诊断）。
+  - 增强网页查看与操控：支持 Shadow DOM 穿透解析与 `browser_query` 查询、`overflow` 容器裁剪感知、`fullPage` 整页截图、表单/ARIA 状态汇报（`disabled`/`checked`/`selected`/`expanded`）、零 CDP `browser_eval_js(mode="stealth")`、`select_option`、`scroll_into_view`、`wait_for` 与 `browser_tabs(action="restore_closed")`。
+  - 默认输出原始未脱敏数据（保留 URL、响应体、页面文本）；保留 PUA / 混淆字体（`kanzhun`/`iboss`）提示与 Agent 主动调用 `browser_handover` 的能力。
 
 ---
 
@@ -93,10 +95,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
 ## 运行测试
 
 ```powershell
-# Go Bridge 单元测试（11 个包）
+# Go Bridge 单元测试（10 个包）
 cd packages/bridge && go test -count=1 ./... -timeout 90s
 
-# Chrome 扩展类型检查与单元测试（10 个测试文件）
+# Chrome 扩展类型检查与单元测试
 cd packages/extension && npm run typecheck && npm test
 
 # Bridge E2E 集成测试

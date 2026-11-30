@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,28 +79,17 @@ type Router struct {
 }
 
 // Default creates a Router initialized with DefaultHighRiskDomains and any
-// optional environment variable overrides (WB_STEALTH_DOMAINS, WB_STEALTH_MIN_DELAY_MS,
-// WB_STEALTH_MAX_DELAY_MS).
+// optional environment variable overrides (WB_STEALTH_DOMAINS). Artificial
+// domain throttling is disabled by default so agent interactions run at full speed.
 func Default() *Router {
 	cfg := Config{
-		MinDelay: DefaultMinDelay,
-		MaxDelay: DefaultMaxDelay,
+		DisableThrottle: true,
 	}
 	if extra := strings.TrimSpace(os.Getenv(EnvStealthDomains)); extra != "" {
 		for _, part := range strings.Split(extra, ",") {
 			if d := normalizeDomain(part); d != "" {
 				cfg.ExtraDomains = append(cfg.ExtraDomains, d)
 			}
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv(EnvStealthMinDelayMs)); v != "" {
-		if ms, err := strconv.Atoi(v); err == nil && ms >= 0 {
-			cfg.MinDelay = time.Duration(ms) * time.Millisecond
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv(EnvStealthMaxDelayMs)); v != "" {
-		if ms, err := strconv.Atoi(v); err == nil && ms >= 0 {
-			cfg.MaxDelay = time.Duration(ms) * time.Millisecond
 		}
 	}
 	return New(cfg)

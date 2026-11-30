@@ -1,4 +1,4 @@
-import type { CdpManager } from "../cdp-manager";
+import { isRestrictedUrl, type CdpManager } from "../cdp-manager";
 import {
   ExtensionError,
   isExtensionError,
@@ -21,6 +21,10 @@ export async function handleEvalJS(
       "ERR_INVALID_PARAMS",
       "browser_eval_js requires a non-empty expression string",
     );
+  }
+
+  if (args.mode === "stealth") {
+    return handleStealthEvalJS(tabId, args);
   }
 
   await cdp.attach(tabId);
@@ -98,6 +102,96 @@ export async function handleEvalJS(
   return {
     result: value,
     type: r.type,
+  };
+}
+
+/**
+ * Executes JS in MAIN world via chrome.scripting.executeScript without attaching
+ * chrome.debugger (zero CDP trace on Stealth / anti-bot domains).
+ */
+async function handleStealthEvalJS(
+  tabId: number,
+  args: EvalJSArgs,
+): Promise<EvalJsResult> {
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (!tab) {
+    throw new ExtensionError("ERR_NOT_FOUND", `Tab ${tabId} not found`);
+  }
+  const url = tab.pendingUrl || tab.url || "";
+  if (isRestrictedUrl(url)) {
+    throw new ExtensionError(
+      "ERR_RESTRICTED_URL",
+      `Cannot execute JS on restricted URL: ${url}`,
+    );
+  }
+  if (args.frameId) {
+    throw new ExtensionError(
+      "ERR_INVALID_PARAMS",
+      "frameId is only supported in turbo mode (pass mode='turbo' to target subframes)",
+    );
+  }
+
+  const execRes = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: "MAIN",
+    func: async (expr: string, shouldAwait: boolean) => {
+      try {
+        // Indirect eval executes in global MAIN scope rather than local closure
+        let val = (0, eval)(expr) as unknown;
+        if (
+          shouldAwait &&
+          val !== null &&
+          (typeof val === "object" || typeof val === "function") &&
+          typeof (val as PromiseLike<unknown>).then === "function"
+        ) {
+          val = await (val as PromiseLike<unknown>);
+        }
+        if (val === undefined) {
+          return { ok: true, result: null, type: "undefined" };
+        }
+        try {
+          const cloneable = JSON.parse(JSON.stringify(val)) as unknown;
+          return {
+            ok: true,
+            result: cloneable ?? null,
+            type: val === null ? "object" : typeof val,
+          };
+        } catch {
+          return {
+            ok: true,
+            result: String(val),
+            type: typeof val,
+          };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        return {
+          ok: false,
+          isSyntax: err instanceof SyntaxError,
+          errorMessage: msg,
+        };
+      }
+    },
+    args: [args.expression, args.awaitPromise !== false],
+  });
+
+  const payload = execRes?.[0]?.result as
+    | { ok: true; result: unknown; type: string }
+    | { ok: false; isSyntax?: boolean; errorMessage?: string }
+    | undefined;
+
+  if (!payload) {
+    throw new ExtensionError("ERR_INTERNAL", "Stealth eval_js returned empty execution result");
+  }
+  if (!payload.ok) {
+    throw new ExtensionError(
+      payload.isSyntax ? "ERR_INVALID_PARAMS" : "ERR_INTERNAL",
+      payload.errorMessage ?? "JS evaluation failed",
+    );
+  }
+  return {
+    result: payload.result,
+    type: payload.type,
   };
 }
 

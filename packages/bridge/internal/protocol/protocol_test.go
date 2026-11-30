@@ -85,12 +85,7 @@ func TestProtocolConstants(t *testing.T) {
 		ErrHandoverCanceled,
 		ErrOSInputFailed,
 		ErrInternal,
-		ErrRiskCircuitOpen,
-		ErrTabNotAuthorized,
 		ErrElementObscured,
-		ErrHITLRejected,
-		ErrUploadPathDenied,
-		ErrBudgetExceeded,
 		ErrCanceled,
 	}
 	seen := make(map[string]bool, len(domainCodes))
@@ -103,10 +98,10 @@ func TestProtocolConstants(t *testing.T) {
 		}
 		seen[c] = true
 	}
-	if len(seen) != 19 {
-		t.Fatalf("expected 19 unique domain error codes, got %d", len(seen))
+	if len(seen) != 14 {
+		t.Fatalf("expected 14 unique domain error codes, got %d", len(seen))
 	}
-	if DefaultLLMHint(ErrRiskCircuitOpen) == "" || DefaultLLMHint(ErrStaleElement) == "" {
+	if DefaultLLMHint(ErrElementObscured) == "" || DefaultLLMHint(ErrStaleElement) == "" {
 		t.Fatalf("expected non-empty default LLM hints for core errors")
 	}
 	if !strings.Contains(NewDomainError(ErrStaleElement, "gone").FormatForLLM(), "hint:") {
@@ -336,14 +331,14 @@ func TestNativeFrameRoundTripAll7Types(t *testing.T) {
 			mustContain:   []string{`"type":"resp"`, `"reqId":"r1"`, `"ok":false`, `"code":"ERR_TIMEOUT"`},
 		},
 		{
-			name: "event risk_detected with tabId",
+			name: "event tabs_changed with tabId",
 			msg: &NativeEvent{
-				Event:   EventRiskDetected,
+				Event:   EventTabsChanged,
 				TabID:   intPtr(42),
-				Payload: json.RawMessage(`{"reason":"captcha","url":"https://example.com/login"}`),
+				Payload: json.RawMessage(`{"scopeMode":"all"}`),
 			},
 			wantFrameType: FrameTypeEvent,
-			mustContain:   []string{`"type":"event"`, `"event":"risk_detected"`, `"tabId":42`},
+			mustContain:   []string{`"type":"event"`, `"event":"tabs_changed"`, `"tabId":42`},
 		},
 		{
 			name: "event handover_requested without tabId",

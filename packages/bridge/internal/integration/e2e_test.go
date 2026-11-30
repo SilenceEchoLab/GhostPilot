@@ -299,13 +299,13 @@ func TestMCPIntegration(t *testing.T) {
 		t.Fatalf("expected result in initialize response, got: %v", initResp)
 	}
 
-	// 2. tools/list (all 9)
+	// 2. tools/list (all 19)
 	write(mcpRequest(2, "tools/list", nil))
 	listResp := readMCPResponse(t, scanner)
 	result := listResp["result"].(map[string]any)
 	toolsList := result["tools"].([]any)
-	if len(toolsList) != 9 {
-		t.Fatalf("expected 9 tools, got %d", len(toolsList))
+	if len(toolsList) != 19 {
+		t.Fatalf("expected 19 tools, got %d", len(toolsList))
 	}
 
 	// 3..9: call all 7 tools
@@ -399,15 +399,15 @@ func TestDualModeIPCAndRelay(t *testing.T) {
 		t.Fatalf("send ping: %v", err)
 	}
 	evtBytes, _ := protocol.MarshalNativeMessage(&protocol.NativeEvent{
-		Event:   protocol.EventRiskDetected,
-		Payload: json.RawMessage(`{"reason":"payment"}`),
+		Event:   protocol.EventTabsChanged,
+		Payload: json.RawMessage(`{"scopeMode":"all"}`),
 	})
 	if err := extStub.writeRaw(evtBytes); err != nil {
 		t.Fatalf("send event: %v", err)
 	}
 	select {
 	case evt := <-host.Events():
-		if evt.Event != protocol.EventRiskDetected {
+		if evt.Event != protocol.EventTabsChanged {
 			t.Fatalf("unexpected event: %+v", evt)
 		}
 	case <-time.After(3 * time.Second):

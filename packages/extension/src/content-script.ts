@@ -4,7 +4,6 @@
  * Set-of-Mark (#__wb-som-overlay) rendering/removal, and pre/post DOM MutationObserver helpers.
  * Strictly runs in isolated world: no MAIN-world pollution.
  */
-import { detectRiskInDocument } from "./risk/rules";
 import { getScreenMetrics, stealthRegistry } from "./stealth/dom-perception";
 import {
   DOM_STABILIZE_MAX_MS,
@@ -310,15 +309,6 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return true;
     }
 
-    if (m.type === "wb_scan_risk") {
-      const reason = detectRiskReason();
-      if (reason) {
-        reportRisk(reason, false);
-      }
-      sendResponse({ ok: true, reason });
-      return false;
-    }
-
     if (m.type === "wb_get_shared_context") {
       const url = typeof location !== "undefined" && location?.href ? location.href : "";
       const title = typeof document !== "undefined" ? document.title : "";
@@ -350,8 +340,18 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         });
         return false;
       }
-      const snapshot = stealthRegistry.captureSnapshot(document, window, tabId);
+      const snapshot = stealthRegistry.captureSnapshot(document, window, tabId, {
+        viewportOnly: m.viewportOnly !== false,
+        sanitize: m.sanitize === true,
+      });
       sendResponse(snapshot);
+      return false;
+    }
+
+    if (m.type === "wb_stealth_select_option") {
+      const elementId = typeof m.elementId === "number" ? m.elementId : -1;
+      const desired = typeof m.desired === "string" ? m.desired : "";
+      sendResponse(stealthRegistry.selectOption(elementId, desired));
       return false;
     }
 
@@ -424,60 +424,10 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   });
 }
 
-const reportedRisks = new Set<string>();
-
-function detectRiskReason(): string | null {
-  if (typeof document === "undefined") {
-    return null;
-  }
-  const url = typeof location !== "undefined" && location?.href ? location.href : "";
-  const match = detectRiskInDocument(document, url);
-  return match ? match.reason : null;
-}
-
-function reportRisk(reason: string, force = false): void {
-  const url = typeof location !== "undefined" && location?.href ? location.href : "";
-  const key = `${url}::${reason}`;
-  if (!force && reportedRisks.has(key)) return;
-
-  if (typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function") {
-    try {
-      const maybePromise = chrome.runtime.sendMessage({
-        type: "wb_risk_detected",
-        reason,
-        url,
-      }) as unknown;
-      if (
-        maybePromise !== null &&
-        typeof maybePromise === "object" &&
-        typeof (maybePromise as Promise<{ forwarded?: boolean }>).then === "function"
-      ) {
-        (maybePromise as Promise<{ forwarded?: boolean }>).then(
-          (res) => {
-            if (res?.forwarded !== false) {
-              reportedRisks.add(key);
-            }
-          },
-          () => {},
-        );
-      } else {
-        reportedRisks.add(key);
-      }
-    } catch {
-      // ignore if extension context invalidated
-    }
-  }
-}
-
 if (typeof document !== "undefined") {
-  const initialReason = detectRiskReason();
-  if (initialReason) {
-    reportRisk(initialReason);
-  }
   if (document.documentElement && typeof MutationObserver === "function") {
     try {
-      let riskScanTimer: ReturnType<typeof setTimeout> | null = null;
-      const riskObserver = new MutationObserver((records) => {
+      const toastObserver = new MutationObserver((records) => {
         // Capture ephemeral role="alert" / role="status" toast messages
         if (typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function") {
           for (const rec of records) {
@@ -504,20 +454,10 @@ if (typeof document !== "undefined") {
             }
           }
         }
-        if (riskScanTimer !== null) return;
-        riskScanTimer = setTimeout(() => {
-          riskScanTimer = null;
-          const reason = detectRiskReason();
-          if (reason) {
-            reportRisk(reason);
-          }
-        }, 120);
       });
-      riskObserver.observe(document.documentElement, {
+      toastObserver.observe(document.documentElement, {
         childList: true,
         subtree: true,
-        attributes: true,
-        attributeFilter: ["data-wb-risk", "class", "style", "src", "hidden"],
       });
     } catch {
       // ignore on minimal mock DOMs

@@ -13,22 +13,34 @@ const (
 	ToolBrowserHandover        = "browser_handover"
 	ToolBrowserScanVirtualList = "browser_scan_virtual_list"
 	ToolBrowserExtractContent  = "browser_extract_content"
+	ToolBrowserWindows         = "browser_windows"
+	ToolBrowserCookies         = "browser_cookies"
+	ToolBrowserStorage         = "browser_storage"
+	ToolBrowserDownloads       = "browser_downloads"
+	ToolBrowserHistory         = "browser_history"
+	ToolBrowserBookmarks       = "browser_bookmarks"
+	ToolBrowserClipboard       = "browser_clipboard"
+	ToolBrowserIntercept       = "browser_intercept"
+	ToolBrowserQuery           = "browser_query"
+	ToolBrowserConsole         = "browser_console"
 )
 
 // Tool sub-operation enums
 const (
-	InteractOpClick        = "click"
-	InteractOpDoubleClick  = "double_click"
-	InteractOpRightClick   = "right_click"
-	InteractOpHover        = "hover"
-	InteractOpType         = "type"
-	InteractOpClearAndType = "clear_and_type"
-	InteractOpSelectOption = "select_option"
-	InteractOpScroll       = "scroll"
-	InteractOpDrag         = "drag"
-	InteractOpPressKey     = "press_key"
-	InteractOpHandleDialog = "handle_dialog"
-	InteractOpWaitMs       = "wait_ms"
+	InteractOpClick          = "click"
+	InteractOpDoubleClick    = "double_click"
+	InteractOpRightClick     = "right_click"
+	InteractOpHover          = "hover"
+	InteractOpType           = "type"
+	InteractOpClearAndType   = "clear_and_type"
+	InteractOpSelectOption   = "select_option"
+	InteractOpScroll         = "scroll"
+	InteractOpScrollIntoView = "scroll_into_view"
+	InteractOpDrag           = "drag"
+	InteractOpPressKey       = "press_key"
+	InteractOpHandleDialog   = "handle_dialog"
+	InteractOpWaitMs         = "wait_ms"
+	InteractOpWaitFor        = "wait_for"
 
 	NetworkActionList    = "list"
 	NetworkActionGetBody = "get_body"
@@ -40,6 +52,7 @@ const (
 	TabsActionNavigate       = "navigate"
 	TabsActionBack           = "back"
 	TabsActionReload         = "reload"
+	TabsActionRestoreClosed  = "restore_closed"
 	TabsActionAuthorize      = "authorize"
 	TabsActionUnauthorize    = "unauthorize"
 	TabsActionListAuthorized = "list_authorized"
@@ -47,6 +60,8 @@ const (
 	ExtractScopeMainContent   = "main_content"
 	ExtractScopeUserSelection = "user_selection"
 	ExtractScopeTables        = "tables"
+	ExtractScopeHTML          = "html"
+	ExtractScopeLinks         = "links"
 
 	HandoverStatusCompleted = "completed"
 
@@ -119,6 +134,10 @@ type SnapshotElement struct {
 	Scrollable     *ScrollableAxes `json:"scrollable,omitempty"`
 	UnreliableText bool            `json:"unreliableText,omitempty"`
 	ObscuredBy     string          `json:"obscuredBy,omitempty"`
+	Disabled       bool            `json:"disabled,omitempty"`
+	Checked        *bool           `json:"checked,omitempty"`
+	Selected       *bool           `json:"selected,omitempty"`
+	Expanded       *bool           `json:"expanded,omitempty"`
 }
 
 type TransientEvent struct {
@@ -184,6 +203,7 @@ type SnapshotArgs struct {
 	SoM               bool        `json:"som,omitempty"`
 	Mode              string      `json:"mode,omitempty"`
 	ViewportOnly      *bool       `json:"viewportOnly,omitempty"`
+	FullPage          bool        `json:"fullPage,omitempty"`
 	Format            string      `json:"format,omitempty"` // "png" | "webp" | "jpeg"
 	Quality           int         `json:"quality,omitempty"`
 	Clip              *ClipRegion `json:"clip,omitempty"`
@@ -234,6 +254,10 @@ type InteractStep struct {
 	Accept          *bool    `json:"accept,omitempty"`
 	PromptText      string   `json:"promptText,omitempty"`
 	DurationMs      int      `json:"durationMs,omitempty"`
+	Selector        string   `json:"selector,omitempty"`
+	WaitText        string   `json:"waitText,omitempty"`
+	WaitState       string   `json:"waitState,omitempty"` // "visible" | "hidden" | "attached" | "detached"
+	URLContains     string   `json:"urlContains,omitempty"`
 }
 
 type InteractArgs struct {
@@ -254,6 +278,10 @@ type InteractArgs struct {
 	Accept          *bool          `json:"accept,omitempty"`
 	PromptText      string         `json:"promptText,omitempty"`
 	DurationMs      int            `json:"durationMs,omitempty"`
+	Selector        string         `json:"selector,omitempty"`
+	WaitText        string         `json:"waitText,omitempty"`
+	WaitState       string         `json:"waitState,omitempty"`
+	URLContains     string         `json:"urlContains,omitempty"`
 	TimeoutMs       int            `json:"timeoutMs,omitempty"`
 	Mode            string         `json:"mode,omitempty"`
 	ReturnSnapshot  bool           `json:"returnSnapshot,omitempty"`
@@ -301,6 +329,7 @@ type EvalJSArgs struct {
 	TabID      int    `json:"tabId"`
 	Expression string `json:"expression"`
 	FrameID    string `json:"frameId,omitempty"`
+	Mode       string `json:"mode,omitempty"` // "auto" | "turbo" | "stealth"
 }
 
 type EvalJSResult struct {
@@ -456,11 +485,34 @@ type ScanVirtualListResult struct {
 
 // 9. browser_extract_content (P2)
 type ExtractContentArgs struct {
-	TabID        int    `json:"tabId"`
-	Scope        string `json:"scope"` // "main_content" | "user_selection" | "tables"
-	MaxChars     int    `json:"maxChars,omitempty"`
-	TableFormat  string `json:"tableFormat,omitempty"` // "markdown" | "csv"
-	WrapUntrust  *bool  `json:"wrapUntrusted,omitempty"`
+	TabID       int    `json:"tabId"`
+	Scope       string `json:"scope"` // "main_content" | "user_selection" | "tables" | "html" | "links"
+	Selector    string `json:"selector,omitempty"`
+	MaxChars    int    `json:"maxChars,omitempty"`
+	TableFormat string `json:"tableFormat,omitempty"` // "markdown" | "csv"
+	WrapUntrust *bool  `json:"wrapUntrusted,omitempty"`
+}
+
+// 10. Stealth select_option & wait_for payloads
+type StealthSelectOptionArgs struct {
+	TabID     int    `json:"tabId"`
+	ElementID int    `json:"elementId"`
+	Value     string `json:"value,omitempty"`
+	Text      string `json:"text,omitempty"`
+}
+
+type WaitForArgs struct {
+	TabID       int    `json:"tabId"`
+	Selector    string `json:"selector,omitempty"`
+	WaitText    string `json:"waitText,omitempty"`
+	WaitState   string `json:"waitState,omitempty"`
+	URLContains string `json:"urlContains,omitempty"`
+	TimeoutMs   int    `json:"timeoutMs,omitempty"`
+}
+
+// Generic tab-optional request envelope for expanded browser capabilities
+type TabScopedPayload struct {
+	TabID *int `json:"tabId,omitempty"`
 }
 
 type ExtractedTable struct {

@@ -91,11 +91,12 @@ describe("protocol constants & offload threshold", () => {
 
     expect(MCP_PROTOCOL_VERSION).toBe("2024-11-05");
     expect(PROTOCOL_VERSION).toBe("1.0.0");
-    expect(new Set(ERROR_CODES).size).toBe(19);
+    expect(new Set(ERROR_CODES).size).toBe(15);
     expect(ERROR_CODES).toContain("ERR_OS_INPUT_FAILED");
-    expect(ERROR_CODES).toContain("ERR_RISK_CIRCUIT_OPEN");
-    expect(ERROR_CODES).toContain("ERR_TAB_NOT_AUTHORIZED");
-    expect(ERROR_CODES).toContain("ERR_UPLOAD_PATH_DENIED");
+    expect(ERROR_CODES).toContain("ERR_UNSUPPORTED");
+    expect(ERROR_CODES).not.toContain("ERR_RISK_CIRCUIT_OPEN");
+    expect(ERROR_CODES).not.toContain("ERR_TAB_NOT_AUTHORIZED");
+    expect(ERROR_CODES).not.toContain("ERR_UPLOAD_PATH_DENIED");
   });
 
   it("enforces exact 512 KiB offload threshold boundary", () => {
@@ -111,7 +112,7 @@ describe("NativeFrame discriminated union & type guards", () => {
     const frames: NativeFrame[] = [
       { type: "req", reqId: "r1", action: "snapshot", tabId: 0, payload: { tabId: 0 }, timeoutMs: 15_000 },
       { type: "resp", reqId: "r1", ok: false, error: { code: "ERR_TIMEOUT", message: "timed out" } },
-      { type: "event", event: "risk_detected", tabId: 3, payload: { reason: "captcha" } },
+      { type: "event", event: "download_updated", tabId: 3, payload: { id: 1 } },
       { type: "ping" },
       { type: "pong" },
       { type: "dataplane_config", port: 54321, token: "abc123" },
@@ -194,15 +195,15 @@ describe("NativeFrame discriminated union & type guards", () => {
     expect(isNativeResponse({ type: "resp", reqId: "r1", ok: true })).toBe(true);
     expect(isNativeResponse({ type: "resp", reqId: "r1", ok: false, error: { code: "ERR_TIMEOUT", message: "timed out" } })).toBe(true);
     expect(isNativeEvent({ type: "event", event: "handover_requested" })).toBe(true);
-    expect(isNativeEvent({ type: "event", event: "risk_detected", tabId: 0 })).toBe(true);
+    expect(isNativeEvent({ type: "event", event: "download_updated", tabId: 0 })).toBe(true);
     expect(isNativeDataPlaneConfig({ type: "dataplane_config", port: 1, token: "t" })).toBe(true);
     expect(isNativeDataPlaneConfig({ type: "dataplane_config", port: 65535, token: "t" })).toBe(true);
     expect(isNativeControl({ type: "control", action: "detach_all" })).toBe(true);
   });
 });
 
-describe("7 Phase-1 tool contracts & HTTP Data Plane round-trips", () => {
-  it("round-trips all 7 tool arg & result shapes with reconciled Go parity", () => {
+describe("GhostPilot tool contracts & HTTP Data Plane round-trips", () => {
+  it("round-trips all tool arg & result shapes with reconciled Go parity", () => {
     const payloads: ActionPayloadMap = {
       snapshot: { tabId: 1, includeScreenshot: true, som: false, mode: "stealth" },
       interact: { tabId: 1, op: "click", elementId: 0, timeoutMs: DEFAULT_TIMEOUT_MS, mode: "auto" },
@@ -225,6 +226,8 @@ describe("7 Phase-1 tool contracts & HTTP Data Plane round-trips", () => {
         quietMs: 300,
         maxMs: 1200,
       },
+      stealth_select_option: { tabId: 1, elementId: 4, value: "opt1" },
+      wait_for: { tabId: 1, selector: ".done", waitState: "visible", timeoutMs: 2000 },
       scan_virtual_list: {
         tabId: 1,
         maxScreens: 4,
@@ -235,6 +238,17 @@ describe("7 Phase-1 tool contracts & HTTP Data Plane round-trips", () => {
         scope: "tables",
         tableFormat: "csv",
       },
+      windows: { action: "list" },
+      cookies: { action: "list", domain: "example.com" },
+      storage: { action: "get", tabId: 1, storageType: "local" },
+      downloads: { action: "list", limit: 10 },
+      history: { action: "search", text: "example" },
+      bookmarks: { action: "get_tree" },
+      clipboard: { action: "read", tabId: 1 },
+      intercept: { action: "list" },
+      query: { tabId: 1, selector: "button", limit: 5 },
+      console: { tabId: 1, action: "list" },
+      capabilities: {},
     };
 
     const domDiff: DOMDiff = {
@@ -307,6 +321,8 @@ describe("7 Phase-1 tool contracts & HTTP Data Plane round-trips", () => {
         stabilized: true,
         timedOut: false,
       },
+      stealth_select_option: { ok: true, op: "select_option", diff: { dom: domDiff, network: [], urlBefore: "", urlAfter: "", urlChanged: false, stabilized: true, timedOut: false } },
+      wait_for: { ok: true, op: "wait_for", diff: { dom: domDiff, network: [], urlBefore: "", urlAfter: "", urlChanged: false, stabilized: true, timedOut: false } },
       scan_virtual_list: {
         url: "https://www.zhipin.com/web/geek/job",
         items: [{ hash: "abcd1234", text: "Senior Go Engineer 30-50K" }],
@@ -319,6 +335,26 @@ describe("7 Phase-1 tool contracts & HTTP Data Plane round-trips", () => {
         title: "Example",
         scope: "tables",
         content: "a,b\n1,2",
+      },
+      windows: { windows: [] },
+      cookies: { cookies: [], count: 0 },
+      storage: { entries: {}, count: 0 },
+      downloads: { downloads: [], count: 0 },
+      history: { items: [], count: 0 },
+      bookmarks: { tree: [] },
+      clipboard: { text: "hello", ok: true },
+      intercept: { rules: [], count: 0 },
+      query: { url: "https://example.com", totalMatched: 0, elements: [] },
+      console: { entries: [], ok: true },
+      capabilities: {
+        extensionId: "test-id",
+        version: "0.1.0",
+        incognitoAllowed: true,
+        fileSchemeAllowed: true,
+        permissions: ["tabs"],
+        hostPermissions: ["<all_urls>"],
+        chromeRestrictedPrefixes: ["chrome://"],
+        warnings: [],
       },
     };
 
@@ -379,6 +415,17 @@ describe("MV3 manifest.json & deterministic Extension ID", () => {
       "tabGroups",
       "sidePanel",
       "downloads",
+      "cookies",
+      "browsingData",
+      "storage",
+      "sessions",
+      "history",
+      "bookmarks",
+      "clipboardRead",
+      "clipboardWrite",
+      "declarativeNetRequest",
+      "declarativeNetRequestWithHostAccess",
+      "webRequest",
     ]);
     expect(manifest.side_panel).toEqual({
       default_path: "sidepanel.html",

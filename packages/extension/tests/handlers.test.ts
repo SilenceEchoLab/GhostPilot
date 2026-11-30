@@ -8,7 +8,6 @@ import { handleNetwork } from "../src/handlers/network";
 import { handleTabs } from "../src/handlers/tabs";
 import { handleUpload } from "../src/handlers/upload";
 import { NetworkMonitor } from "../src/network-monitor";
-import { createServiceWorker, type ServiceWorkerRuntime } from "../src/service-worker";
 import type { NativeFrame } from "../src/types/protocol";
 import { installMockChrome } from "./helpers/mock-chrome";
 
@@ -17,7 +16,6 @@ describe("M4 Tool Handlers & Async Events (F13–F19)", () => {
   let cdp: CdpManager;
   let network: NetworkMonitor;
   let registry: ElementRegistry;
-  let sw: ServiceWorkerRuntime | null = null;
 
   beforeEach(() => {
     mock = installMockChrome();
@@ -27,8 +25,6 @@ describe("M4 Tool Handlers & Async Events (F13–F19)", () => {
   });
 
   afterEach(() => {
-    sw?.dispose();
-    sw = null;
     network.dispose();
     cdp.dispose();
     vi.unstubAllGlobals();
@@ -219,26 +215,6 @@ describe("M4 Tool Handlers & Async Events (F13–F19)", () => {
         },
       },
     ]);
-
-    // Verify service-worker forwards wb_risk_detected from content script to Native Port
-    sw = createServiceWorker();
-    const port = mock.getLastPort();
-    const sendResp = vi.fn();
-    mock.chrome.runtime.onMessage.emit(
-      { type: "wb_risk_detected", reason: "captcha_slider", url: "https://example.com/login" },
-      { tab: { id: 7, url: "https://example.com/login" } as chrome.tabs.Tab },
-      sendResp,
-    );
-    expect(port.postMessage).toHaveBeenCalledWith({
-      type: "event",
-      event: "risk_detected",
-      tabId: 7,
-      payload: {
-        reason: "captcha_slider",
-        url: "https://example.com/login",
-      },
-    });
-    expect(sendResp).toHaveBeenCalledWith({ ok: true, forwarded: true });
   });
 
   it("handleNetwork, handleTabs, and handleUpload validate inputs and map errors cleanly", async () => {

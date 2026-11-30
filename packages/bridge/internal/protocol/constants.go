@@ -46,5 +46,5 @@ const (
 	ResourceURIAuthorizedTabs = "browser://tabs/authorized"
 	ResourceURISharedContext  = "browser://context/shared"
 	ResourceURIRecentDownload = "browser://downloads/recent"
-	ResourceURIRiskStatus     = "browser://risk/status"
+	ResourceURICapabilities   = "browser://capabilities"
 )

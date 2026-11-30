@@ -4,7 +4,6 @@
  * overlapping viewport scroll steps strictly in ISOLATED world (zero CDP required).
  */
 import { isRestrictedUrl } from "../cdp-manager";
-import { sanitizePageText } from "../perception/sanitizer";
 import {
   ExtensionError,
   type ScanVirtualListArgs,
@@ -74,7 +73,7 @@ export async function handleScanVirtualList(
 
     screensScanned++;
     for (const rawItem of data.items) {
-      const cleanText = sanitizePageText(rawItem.text);
+      const cleanText = rawItem.text.trim();
       if (!cleanText) continue;
 
       const hashBasis = [

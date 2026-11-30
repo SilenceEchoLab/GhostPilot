@@ -15,6 +15,7 @@ import {
 } from "../types/protocol";
 import { startActionDiff, waitForActionDiff } from "../action-diff";
 import { boxFromQuad, handleSnapshot } from "./snapshot";
+import { handleWaitFor } from "./wait";
 import { ensureWindowVisibleAndFocused } from "./window-utils";
 
 const VALID_OPS = new Set<InteractOp>([
@@ -26,10 +27,12 @@ const VALID_OPS = new Set<InteractOp>([
   "clear_and_type",
   "select_option",
   "scroll",
+  "scroll_into_view",
   "drag",
   "press_key",
   "handle_dialog",
   "wait_ms",
+  "wait_for",
 ]);
 
 export interface InteractHandlerOptions {
@@ -378,9 +381,24 @@ async function resolveStepTargets(
         "drag target",
       );
       break;
+    case "scroll_into_view":
+      if (step.elementId === undefined) {
+        throw new ExtensionError(
+          "ERR_INVALID_PARAMS",
+          "scroll_into_view requires elementId",
+        );
+      }
+      if (!target) {
+        throw new ExtensionError(
+          "ERR_STALE_ELEMENT",
+          `Element ${step.elementId} not found or stale for scroll_into_view`,
+        );
+      }
+      break;
     case "press_key":
     case "handle_dialog":
     case "wait_ms":
+    case "wait_for":
       break;
   }
 
@@ -495,6 +513,35 @@ async function executeSingleStep(
       });
       break;
     }
+    case "scroll_into_view": {
+      if (!target) {
+        throw new ExtensionError("ERR_STALE_ELEMENT", "scroll_into_view target element not found");
+      }
+      const sendCmd = <T>(method: string, params: object): Promise<T> =>
+        target.sessionId
+          ? cdp.sendToSession<T>(tabId, target.sessionId, method, params)
+          : cdp.send<T>(tabId, method, params);
+      try {
+        await sendCmd("DOM.scrollIntoViewIfNeeded", {
+          backendNodeId: target.backendNodeId,
+        });
+      } catch {
+        await cdp.ensureRuntimeEnabled(tabId);
+        const resolved = await sendCmd<{ object?: { objectId?: string } }>(
+          "DOM.resolveNode",
+          { backendNodeId: target.backendNodeId },
+        );
+        if (!resolved?.object?.objectId) {
+          throw new ExtensionError("ERR_STALE_ELEMENT", "Cannot resolve element for scroll_into_view");
+        }
+        await sendCmd("Runtime.callFunctionOn", {
+          objectId: resolved.object.objectId,
+          functionDeclaration:
+            "function() { this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }",
+        });
+      }
+      break;
+    }
     case "press_key": {
       await dispatchKeyCombo(tabId, cdp, step.key!, modifiers);
       break;
@@ -547,6 +594,17 @@ async function executeSingleStep(
       if (dur > 0) {
         await sleepMs(dur);
       }
+      break;
+    }
+    case "wait_for": {
+      await handleWaitFor(tabId, {
+        elementId: step.elementId,
+        selector: step.selector,
+        waitText: step.waitText,
+        waitState: step.waitState,
+        urlContains: step.urlContains,
+        timeoutMs: step.durationMs,
+      });
       break;
     }
   }

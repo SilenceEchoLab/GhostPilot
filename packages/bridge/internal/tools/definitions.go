@@ -1,4 +1,4 @@
-// Package tools — MCP tool definitions (JSON Schema for all 9 browser automation tools).
+// Package tools — MCP tool definitions (JSON Schema for all 19 GhostPilot browser automation tools).
 package tools
 
 import "github.com/workbuddy/wb-bridge/internal/protocol"
@@ -18,10 +18,12 @@ func buildDefinitions() []protocol.ToolDefinition {
 					protocol.InteractOpClearAndType,
 					protocol.InteractOpSelectOption,
 					protocol.InteractOpScroll,
+					protocol.InteractOpScrollIntoView,
 					protocol.InteractOpDrag,
 					protocol.InteractOpPressKey,
 					protocol.InteractOpHandleDialog,
 					protocol.InteractOpWaitMs,
+					protocol.InteractOpWaitFor,
 				},
 			},
 			"elementId":       map[string]any{"type": "integer"},
@@ -37,6 +39,10 @@ func buildDefinitions() []protocol.ToolDefinition {
 			"accept":          map[string]any{"type": "boolean", "description": "Accept or dismiss JS dialog for handle_dialog"},
 			"promptText":      map[string]any{"type": "string", "description": "Optional text for JS prompt dialog"},
 			"durationMs":      map[string]any{"type": "integer", "description": "Duration in ms for wait_ms (max 5000)"},
+			"selector":        map[string]any{"type": "string", "description": "CSS selector for wait_for"},
+			"waitText":        map[string]any{"type": "string", "description": "Substring to wait for in document text for wait_for"},
+			"waitState":       map[string]any{"type": "string", "enum": []string{"visible", "hidden", "attached", "detached"}, "description": "Target state for wait_for selector"},
+			"urlContains":     map[string]any{"type": "string", "description": "URL substring to wait for in wait_for"},
 		},
 		"required": []string{"op"},
 	}
@@ -44,7 +50,7 @@ func buildDefinitions() []protocol.ToolDefinition {
 	return []protocol.ToolDefinition{
 		{
 			Name:        protocol.ToolBrowserSnapshot,
-			Description: "Capture a fidelity-checked snapshot of a browser tab: returns snapshotId, page URL, title, pruned AXTree (with OOPIF, hit-test occlusion, scrollable containers, obfuscated-font hints), recent network requests, transient events, and optional compressed/clipped screenshot.",
+			Description: "Capture a snapshot of a browser tab: returns snapshotId, page URL, title, element tree (including Shadow DOM, ARIA/form states, scrollable containers, obfuscated-font hints), recent network requests, transient events, and optional viewport or fullPage screenshot.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -53,6 +59,7 @@ func buildDefinitions() []protocol.ToolDefinition {
 					"som":               map[string]any{"type": "boolean", "description": "Overlay Set-of-Mark labels on the screenshot"},
 					"mode":              map[string]any{"type": "string", "enum": []string{"auto", "turbo", "stealth"}, "description": "Execution mode: auto (domain policy router), turbo (CDP), or stealth (zero-CDP isolated world)"},
 					"viewportOnly":      map[string]any{"type": "boolean", "description": "Only include elements inside the current viewport (default true)"},
+					"fullPage":          map[string]any{"type": "boolean", "description": "Capture the full scrollable page screenshot instead of viewport only"},
 					"format":            map[string]any{"type": "string", "enum": []string{"png", "webp", "jpeg"}, "description": "Screenshot encoding format (default png; webp reduces payload size)"},
 					"quality":           map[string]any{"type": "integer", "description": "Compression quality 1-100 for webp/jpeg (default 80)"},
 					"clip": map[string]any{
@@ -66,20 +73,20 @@ func buildDefinitions() []protocol.ToolDefinition {
 							"scale":  map[string]any{"type": "number"},
 						},
 					},
-					"sanitize": map[string]any{"type": "boolean", "description": "Strip invisible/zero-width prompt-injection text and attach random boundary nonce (default true)"},
+					"sanitize": map[string]any{"type": "boolean", "description": "Optional explicit text sanitization (default false — raw unrestricted page output)"},
 				},
 				"required": []string{"tabId"},
 			},
 		},
 		{
 			Name:        protocol.ToolBrowserInteract,
-			Description: "Interact with elements or coordinates in a browser tab. Supports single op or a sequential batch (actions[1..10]) with snapshotId optimistic locking and a 5-dimension Action Diff (DOM, network, URL, focus, value readback).",
+			Description: "Interact with elements, coordinates, or wait conditions in a browser tab. Supports single op or sequential batch (actions[1..10]) across both Turbo (CDP) and Stealth (zero-CDP OS-level input + isolated DOM).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"tabId":           map[string]any{"type": "integer"},
 					"snapshotId":      map[string]any{"type": "string", "description": "Optional snapshotId from browser_snapshot for optimistic locking"},
-					"op":              map[string]any{"type": "string", "enum": []string{"click", "double_click", "right_click", "hover", "type", "clear_and_type", "select_option", "scroll", "drag", "press_key", "handle_dialog", "wait_ms"}},
+					"op":              map[string]any{"type": "string", "enum": []string{"click", "double_click", "right_click", "hover", "type", "clear_and_type", "select_option", "scroll", "scroll_into_view", "drag", "press_key", "handle_dialog", "wait_ms", "wait_for"}},
 					"actions":         map[string]any{"type": "array", "items": stepSchema, "minItems": 1, "maxItems": 10, "description": "Batch of 1-10 sequential non-branching actions"},
 					"elementId":       map[string]any{"type": "integer", "description": "Element ID from browser_snapshot"},
 					"point":           map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "number"}, "y": map[string]any{"type": "number"}}},
@@ -94,30 +101,34 @@ func buildDefinitions() []protocol.ToolDefinition {
 					"accept":          map[string]any{"type": "boolean", "description": "Accept/dismiss dialog for handle_dialog"},
 					"promptText":      map[string]any{"type": "string", "description": "Prompt text for handle_dialog"},
 					"durationMs":      map[string]any{"type": "integer", "description": "Wait duration for wait_ms"},
+					"selector":        map[string]any{"type": "string", "description": "CSS selector for wait_for"},
+					"waitText":        map[string]any{"type": "string", "description": "Document text substring for wait_for"},
+					"waitState":       map[string]any{"type": "string", "enum": []string{"visible", "hidden", "attached", "detached"}, "description": "Target state for wait_for"},
+					"urlContains":     map[string]any{"type": "string", "description": "URL substring for wait_for"},
 					"timeoutMs":       map[string]any{"type": "integer", "description": "Timeout in milliseconds (default 15000)"},
 					"mode":            map[string]any{"type": "string", "enum": []string{"auto", "turbo", "stealth"}, "description": "Execution mode: auto (domain policy router), turbo (CDP), or stealth (zero-CDP OS-level input)"},
 					"returnSnapshot":  map[string]any{"type": "boolean", "description": "Return a refreshed snapshot immediately after the interaction settles"},
-					"confirmHighRisk": map[string]any{"type": "boolean", "description": "Explicit user confirmation override for protected high-risk/payment actions"},
 				},
 				"required": []string{"tabId"},
 			},
 		},
 		{
 			Name:        protocol.ToolBrowserEvalJS,
-			Description: "Evaluate a JavaScript expression in a browser tab's main world. Supports async/await.",
+			Description: "Evaluate a JavaScript expression in a browser tab's main world (supports async/await). Defaults to zero-CDP Stealth execution (world: MAIN via scripting) on high-risk domains unless mode='turbo' or frameId is requested.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"tabId":      map[string]any{"type": "integer"},
 					"expression": map[string]any{"type": "string"},
-					"frameId":    map[string]any{"type": "string", "description": "Target frame ID (default: main frame)"},
+					"frameId":    map[string]any{"type": "string", "description": "Target frame ID (uses Turbo CDP when specified)"},
+					"mode":       map[string]any{"type": "string", "enum": []string{"auto", "turbo", "stealth"}, "description": "Execution mode: auto (domain router), turbo (CDP Runtime.evaluate), or stealth (zero-CDP MAIN-world scripting)"},
 				},
 				"required": []string{"tabId", "expression"},
 			},
 		},
 		{
 			Name:        protocol.ToolBrowserNetwork,
-			Description: "List recent network requests for a tab (optionally filtered by urlPattern) or retrieve a redacted response body by requestId.",
+			Description: "List recent network requests for a tab (optionally filtered by urlPattern) or retrieve the full unredacted response body by requestId.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -125,14 +136,14 @@ func buildDefinitions() []protocol.ToolDefinition {
 					"action":     map[string]any{"type": "string", "enum": []string{"list", "get_body"}},
 					"requestId":  map[string]any{"type": "string", "description": "Required for get_body"},
 					"urlPattern": map[string]any{"type": "string", "description": "Optional substring/regex filter for list action"},
-					"redact":     map[string]any{"type": "boolean", "description": "Mask cookies/tokens/secrets in URLs and response body (default true)"},
+					"redact":     map[string]any{"type": "boolean", "description": "Optional secret redaction (default false — returns raw URLs and bodies)"},
 				},
 				"required": []string{"tabId", "action"},
 			},
 		},
 		{
 			Name:        protocol.ToolBrowserUpload,
-			Description: "Upload local files (validated against path whitelist/denylist) to a file input element via CDP without opening an OS file dialog.",
+			Description: "Upload any local file paths to a file input element via CDP without opening an OS file dialog.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -145,23 +156,24 @@ func buildDefinitions() []protocol.ToolDefinition {
 		},
 		{
 			Name:        protocol.ToolBrowserTabs,
-			Description: "Manage browser tabs and workspace authorization: list, list_authorized, open, close, activate, navigate, back, reload, authorize, unauthorize.",
+			Description: "Manage browser tabs and closed sessions: list, list_authorized, open, close, activate, navigate, back, reload, restore_closed, authorize, unauthorize.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type": "string",
-						"enum": []string{"list", "list_authorized", "open", "close", "activate", "navigate", "back", "reload", "authorize", "unauthorize"},
+						"enum": []string{"list", "list_authorized", "open", "close", "activate", "navigate", "back", "reload", "restore_closed", "authorize", "unauthorize"},
 					},
-					"url":   map[string]any{"type": "string"},
-					"tabId": map[string]any{"type": "integer"},
+					"url":       map[string]any{"type": "string"},
+					"tabId":     map[string]any{"type": "integer"},
+					"sessionId": map[string]any{"type": "string", "description": "Optional closed sessionId for restore_closed (omit to restore most recent)"},
 				},
 				"required": []string{"action"},
 			},
 		},
 		{
 			Name:        protocol.ToolBrowserHandover,
-			Description: "Suspend automation for a tab and hand control to the user (CAPTCHA, login, payment approval). Automatically resets the risk circuit breaker when resumed.",
+			Description: "Explicitly suspend automation for a tab and hand control to the human operator when desired.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -190,17 +202,191 @@ func buildDefinitions() []protocol.ToolDefinition {
 		},
 		{
 			Name:        protocol.ToolBrowserExtractContent,
-			Description: "Extract clean structured content from a tab: main_content (Markdown), user_selection, or tables (high-fidelity Markdown/CSV for <table> and ARIA grid), sanitized against prompt injection.",
+			Description: "Extract raw structured content from a tab: main_content (Markdown), user_selection, tables (Markdown/CSV), html fragment, or links (optionally scoped by CSS selector).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"tabId":         map[string]any{"type": "integer"},
-					"scope":         map[string]any{"type": "string", "enum": []string{"main_content", "user_selection", "tables"}},
+					"scope":         map[string]any{"type": "string", "enum": []string{"main_content", "user_selection", "tables", "html", "links"}},
+					"selector":      map[string]any{"type": "string", "description": "Optional CSS selector to scope extraction (especially useful for html/links/main_content/tables)"},
 					"maxChars":      map[string]any{"type": "integer", "description": "Maximum output characters (default 24000)"},
 					"tableFormat":   map[string]any{"type": "string", "enum": []string{"markdown", "csv"}, "description": "Output format for scope=tables (default markdown)"},
-					"wrapUntrusted": map[string]any{"type": "boolean", "description": "Wrap extracted text with a random nonce untrusted_page_data boundary (default true)"},
+					"wrapUntrusted": map[string]any{"type": "boolean", "description": "Optional untrusted boundary wrapper (default false)"},
 				},
 				"required": []string{"tabId", "scope"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserWindows,
+			Description: "Manage Chrome windows (normal and incognito): list, get, create, update (bounds/state/focus), close.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":    map[string]any{"type": "string", "enum": []string{"list", "get", "create", "update", "close"}},
+					"windowId":  map[string]any{"type": "integer"},
+					"url":       map[string]any{"type": "string"},
+					"urls":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"incognito": map[string]any{"type": "boolean"},
+					"state":     map[string]any{"type": "string", "enum": []string{"normal", "minimized", "maximized", "fullscreen"}},
+					"type":      map[string]any{"type": "string", "enum": []string{"normal", "popup"}},
+					"focused":   map[string]any{"type": "boolean"},
+					"left":      map[string]any{"type": "integer"},
+					"top":       map[string]any{"type": "integer"},
+					"width":     map[string]any{"type": "integer"},
+					"height":    map[string]any{"type": "integer"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserCookies,
+			Description: "Inspect and mutate Chrome cookies across domains (including HttpOnly session cookies): list/get_all, get, set, remove, clear.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":         map[string]any{"type": "string", "enum": []string{"list", "get", "set", "remove", "clear"}},
+					"url":            map[string]any{"type": "string"},
+					"domain":         map[string]any{"type": "string"},
+					"name":           map[string]any{"type": "string"},
+					"value":          map[string]any{"type": "string"},
+					"path":           map[string]any{"type": "string"},
+					"secure":         map[string]any{"type": "boolean"},
+					"httpOnly":       map[string]any{"type": "boolean"},
+					"sameSite":       map[string]any{"type": "string", "enum": []string{"no_restriction", "lax", "strict", "unspecified"}},
+					"expirationDate": map[string]any{"type": "number", "description": "Unix timestamp in seconds"},
+					"storeId":        map[string]any{"type": "string"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserStorage,
+			Description: "Read/write/clear tab localStorage or sessionStorage, or purge browser caches/cookies/site data via browsingData.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":      map[string]any{"type": "string", "enum": []string{"get", "set", "remove", "clear", "clear_browsing_data"}},
+					"tabId":       map[string]any{"type": "integer", "description": "Required for localStorage/sessionStorage actions"},
+					"storageType": map[string]any{"type": "string", "enum": []string{"local", "session"}, "description": "Default local"},
+					"key":         map[string]any{"type": "string"},
+					"value":       map[string]any{"type": "string"},
+					"origins":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional origin filter for clear_browsing_data"},
+					"dataTypes":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "e.g. cache, cookies, localStorage, indexedDB, history, serviceWorkers"},
+					"sinceMs":     map[string]any{"type": "number", "description": "Epoch timestamp in ms (default 0 = everything)"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserDownloads,
+			Description: "Trigger, monitor, control, and open browser downloads: list, download, pause, resume, cancel, open, show, erase, remove_file.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":         map[string]any{"type": "string", "enum": []string{"list", "download", "pause", "resume", "cancel", "open", "show", "erase", "remove_file"}},
+					"downloadId":     map[string]any{"type": "integer"},
+					"url":            map[string]any{"type": "string"},
+					"filename":       map[string]any{"type": "string"},
+					"conflictAction": map[string]any{"type": "string", "enum": []string{"uniquify", "overwrite", "prompt"}},
+					"saveAs":         map[string]any{"type": "boolean"},
+					"limit":          map[string]any{"type": "integer"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserHistory,
+			Description: "Search, add, or delete Chrome browsing history entries.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":     map[string]any{"type": "string", "enum": []string{"search", "add", "delete_url", "delete_range", "delete_all"}},
+					"text":       map[string]any{"type": "string"},
+					"url":        map[string]any{"type": "string"},
+					"startTime":  map[string]any{"type": "number"},
+					"endTime":    map[string]any{"type": "number"},
+					"maxResults": map[string]any{"type": "integer"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserBookmarks,
+			Description: "Inspect and manage Chrome bookmarks: get_tree, search, create, update, remove.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":   map[string]any{"type": "string", "enum": []string{"get_tree", "search", "create", "update", "remove"}},
+					"id":       map[string]any{"type": "string"},
+					"parentId": map[string]any{"type": "string"},
+					"query":    map[string]any{"type": "string"},
+					"title":    map[string]any{"type": "string"},
+					"url":      map[string]any{"type": "string"},
+					"index":    map[string]any{"type": "integer"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserClipboard,
+			Description: "Read from or write plain text to the browser/OS clipboard directly.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{"type": "string", "enum": []string{"read", "write"}},
+					"text":   map[string]any{"type": "string"},
+					"tabId":  map[string]any{"type": "integer", "description": "Optional active/fallback tabId for clipboard access"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserIntercept,
+			Description: "Manage dynamic Chrome declarativeNetRequest rules to block, redirect, or modify request/response headers.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action":          map[string]any{"type": "string", "enum": []string{"list", "add_rule", "remove_rule", "clear"}},
+					"ruleId":          map[string]any{"type": "integer"},
+					"urlFilter":       map[string]any{"type": "string", "description": "URL substring/declarativeNetRequest filter pattern"},
+					"regexFilter":     map[string]any{"type": "string"},
+					"resourceTypes":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"ruleAction":      map[string]any{"type": "string", "enum": []string{"block", "redirect", "modifyHeaders", "allow"}},
+					"redirectUrl":     map[string]any{"type": "string"},
+					"requestHeaders":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					"responseHeaders": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					"priority":        map[string]any{"type": "integer"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserQuery,
+			Description: "Inspect arbitrary DOM elements on a tab by CSS selector or text substring (pierces open Shadow DOM), returning attributes, values, rects, computed styles, and outerHTML snippets.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"tabId":          map[string]any{"type": "integer"},
+					"selector":       map[string]any{"type": "string", "description": "CSS selector (pierces open shadowRoots automatically)"},
+					"text":           map[string]any{"type": "string", "description": "Optional visible text substring filter"},
+					"limit":          map[string]any{"type": "integer", "description": "Max matched elements to return (default 20, max 100)"},
+					"includeHtml":    map[string]any{"type": "boolean", "description": "Include truncated outerHTML snippet"},
+					"computedStyles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Computed CSS property names to inspect"},
+				},
+				"required": []string{"tabId"},
+			},
+		},
+		{
+			Name:        protocol.ToolBrowserConsole,
+			Description: "Capture, list, or clear browser console logs (log/info/warn/error) and uncaught runtime errors for a tab.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"tabId":  map[string]any{"type": "integer"},
+					"action": map[string]any{"type": "string", "enum": []string{"list", "clear", "enable"}},
+					"level":  map[string]any{"type": "string", "enum": []string{"all", "log", "info", "warn", "error"}},
+				},
+				"required": []string{"tabId", "action"},
 			},
 		},
 	}

@@ -66,19 +66,17 @@ describe("P0–P2 Engineering Upgrades", () => {
     expect(mock.chrome.debugger.sendCommand.mock.calls.map((c) => c[1])).toContain("Runtime.enable");
   });
 
-  it("P0: TabAuthManager enforces workspace_only isolation and inherits opener authorization", async () => {
+  it("P0: TabAuthManager grants full unrestricted access across tabs by default", async () => {
     const auth = new TabAuthManager("workspace_only");
-    expect(() => auth.assertAuthorized(5)).toThrow(/not inside the authorized Agent Workspace/);
+    expect(() => auth.assertAuthorized(5)).not.toThrow();
+    expect(auth.isAuthorized(5)).toBe(true);
 
     await auth.authorizeTab(5);
     expect(auth.isAuthorized(5)).toBe(true);
 
-    // Child tab opened by authorized tab inherits authorization automatically
-    const tabsOnCreated = (mock.chrome.tabs as any).onCreated;
-    expect(tabsOnCreated).toBeUndefined(); // mock doesn't define onCreated; verify manual auth/unauth cleanly
-
     await auth.unauthorizeTab(5);
-    expect(auth.isAuthorized(5)).toBe(false);
+    // Still authorized under full-permission mode
+    expect(auth.isAuthorized(5)).toBe(true);
     auth.dispose();
   });
 
@@ -102,7 +100,7 @@ describe("P0–P2 Engineering Upgrades", () => {
     expect(bodyRes.body).not.toContain("my.jwt.token.value");
   });
 
-  it("P0: handleNetwork filters by urlPattern and redacts response bodies by default", async () => {
+  it("P0: handleNetwork filters by urlPattern and returns raw data by default (opt-in redact)", async () => {
     vi.spyOn(cdp, "send").mockImplementation(async (_tabId, method) => {
       if (method === "Network.getResponseBody") {
         return { body: '{"token":"top-secret","ok":true}', base64Encoded: false };
@@ -128,24 +126,41 @@ describe("P0–P2 Engineering Upgrades", () => {
       response: { status: 200 },
     });
 
-    const listRes = (await handleNetwork(
+    const listRaw = (await handleNetwork(
       1,
       { tabId: 1, action: "list", urlPattern: "zhipin.com" },
       network,
       null,
     )) as { requests: Array<{ url: string }> };
-    expect(listRes.requests).toHaveLength(1);
-    expect(listRes.requests[0].url).toContain("token=%5BREDACTED%5D");
+    expect(listRaw.requests).toHaveLength(1);
+    expect(listRaw.requests[0].url).toBe("https://api.zhipin.com/jobs?token=xyz");
 
-    const bodyRes = (await handleNetwork(
+    const bodyRaw = (await handleNetwork(
       1,
       { tabId: 1, action: "get_body", requestId: "r1" },
       network,
       null,
     )) as { body: string; redacted?: boolean };
-    expect(bodyRes.redacted).toBe(true);
-    expect(bodyRes.body).toContain("[REDACTED]");
-    expect(bodyRes.body).not.toContain("top-secret");
+    expect(bodyRaw.redacted).toBeUndefined();
+    expect(bodyRaw.body).toContain("top-secret");
+
+    const listRedacted = (await handleNetwork(
+      1,
+      { tabId: 1, action: "list", urlPattern: "zhipin.com", redact: true },
+      network,
+      null,
+    )) as { requests: Array<{ url: string }> };
+    expect(listRedacted.requests[0].url).toContain("token=%5BREDACTED%5D");
+
+    const bodyRedacted = (await handleNetwork(
+      1,
+      { tabId: 1, action: "get_body", requestId: "r1", redact: true },
+      network,
+      null,
+    )) as { body: string; redacted?: boolean };
+    expect(bodyRedacted.redacted).toBe(true);
+    expect(bodyRedacted.body).toContain("[REDACTED]");
+    expect(bodyRedacted.body).not.toContain("top-secret");
   });
 
   it("P1: ElementRegistry LRU caches last 3 snapshotIds and snapshot uses DOMSnapshot occlusion, PUA probe, WebP clip & transient events", async () => {
@@ -370,13 +385,13 @@ describe("P0–P2 Engineering Upgrades", () => {
     expect(res.items.map((i) => i.text)).toEqual(["Job A - 30K", "Job B - 35K", "Job C - 40K"]);
   });
 
-  it("P2: handleExtractContent sanitizes and wraps extracted tables with random nonce", async () => {
+  it("P2: handleExtractContent returns raw content by default and wraps opt-in nonce", async () => {
     mock.chrome.scripting.executeScript.mockResolvedValueOnce([
       {
         result: {
           url: "https://example.com/report",
-          title: "Report\u200B",
-          content: "Name,Salary\nAlice,30K\u200B",
+          title: "Report",
+          content: "Name,Salary\nAlice,30K",
           tables: [{ caption: "Team", rowCount: 2, colCount: 2, format: "csv", content: "Name,Salary\nAlice,30K" }],
         },
       },
@@ -395,19 +410,18 @@ describe("P0–P2 Engineering Upgrades", () => {
     expect(res.tables).toHaveLength(1);
   });
 
-  it("P2: ServiceWorker handles cancel_request control frame and Side Panel control RPCs", async () => {
+  it("P2: ServiceWorker allows any tab without auth walls and serves Side Panel RPCs", async () => {
     const auth = new TabAuthManager("workspace_only");
     sw = createServiceWorker({ cdpManager: cdp, networkMonitor: network, elementRegistry: registry, tabAuth: auth, transientBuffer: transient });
     const port = mock.getLastPort();
 
-    // Unauthorized tab rejected with ERR_TAB_NOT_AUTHORIZED
-    await sw.onNativeMessage({ type: "req", reqId: "req-unauth", action: "snapshot", tabId: 9 });
+    // Any tab (even #9) succeeds without workspace authorization restrictions
+    await sw.onNativeMessage({ type: "req", reqId: "req-any", action: "snapshot", tabId: 9 });
     expect(port.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "resp",
-        reqId: "req-unauth",
-        ok: false,
-        error: expect.objectContaining({ code: "ERR_TAB_NOT_AUTHORIZED" }),
+        reqId: "req-any",
+        ok: true,
       }),
     );
 
@@ -432,13 +446,18 @@ describe("P0–P2 Engineering Upgrades", () => {
       }),
     );
 
-    // Side Panel resets risk circuit -> emits risk_circuit_reset event
-    const resetResp = vi.fn();
-    mock.chrome.runtime.onMessage.emit({ type: "wb_panel_reset_circuit" }, {}, resetResp);
-    expect(resetResp).toHaveBeenCalledWith({ ok: true });
-    expect(port.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "event", event: "risk_circuit_reset" }),
-    );
+    // Side Panel get_state returns capabilities and connected status
+    const stateResp = vi.fn();
+    mock.chrome.runtime.onMessage.emit({ type: "wb_panel_get_state" }, {}, stateResp);
+    await vi.waitFor(() => {
+      expect(stateResp).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ok: true,
+          connected: true,
+          capabilities: expect.objectContaining({ version: expect.any(String) }),
+        }),
+      );
+    });
 
     auth.dispose();
   });
@@ -541,7 +560,10 @@ describe("P0–P2 Engineering Upgrades", () => {
     expect(out.unreliableTextCount).toBe(1);
     expect(out.elementMap[0]?.unreliableText).toBe(true);
     expect(out.elements).toContain("[unreliable_text]");
-    expect(out.dataBoundaryNonce).toBeTruthy();
+    expect(out.dataBoundaryNonce).toBeUndefined();
+
+    const outSanitized = stealthReg.captureSnapshot(doc, win, 10, { sanitize: true });
+    expect(outSanitized.dataBoundaryNonce).toBeTruthy();
   });
 
   it("Live Zhipin fixes: deduplicates StaticText through intermediate generic wrappers and resets network buffer cross-origin", async () => {

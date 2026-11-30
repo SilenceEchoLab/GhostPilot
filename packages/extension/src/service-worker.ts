@@ -1,30 +1,44 @@
 /**
- * WorkBuddy Extension — Service Worker (Chrome MV3)
+ * GhostPilot Extension — Service Worker (Chrome MV3)
  *
  * Responsibilities:
- *  - Maintain the Native Messaging port to wb-bridge with triple keepalive
- *  - Enforce Tab Group workspace authorization scope (TabAuthManager)
- *  - Dispatch all action requests from wb-bridge to CDP / Stealth handlers
+ *  - Maintain the Native Messaging port to ghostpilot bridge with triple keepalive
+ *  - Dispatch all unrestricted 24 native actions to CDP / Stealth / MV3 handlers
  *  - Support real-time request cancellation (control: cancel_request)
- *  - Track transient events, downloads, and active HITL handovers
- *  - Serve Side Panel console commands & push events back to wb-bridge
+ *  - Track transient events, downloads, console logs, and manual HITL handovers
+ *  - Serve Side Panel console commands & push events back to ghostpilot bridge
  */
 
 import { CdpManager } from "./cdp-manager";
 import { ElementRegistry, elementRegistry as sharedElementRegistry } from "./element-registry";
+import { handleBookmarks } from "./handlers/bookmarks";
+import { handleCapabilities } from "./handlers/capabilities";
+import { handleClipboard } from "./handlers/clipboard";
+import { ConsoleLogStore, handleConsole } from "./handlers/console";
+import { handleCookies } from "./handlers/cookies";
+import { handleDownloads } from "./handlers/downloads";
 import { handleEvalJS } from "./handlers/eval-js";
 import { handleExtractContent } from "./handlers/extract-content";
 import { handleHandover } from "./handlers/handover";
+import { handleHistory } from "./handlers/history";
 import { handleInteract } from "./handlers/interact";
+import { handleIntercept } from "./handlers/intercept";
 import { handleNetwork } from "./handlers/network";
+import { handleQuery } from "./handlers/query";
 import { handleScanVirtualList } from "./handlers/scan-virtual-list";
 import { handleSnapshot } from "./handlers/snapshot";
-import { handleStealthDiff, handleStealthResolve } from "./handlers/stealth";
+import {
+  handleStealthDiff,
+  handleStealthResolve,
+  handleStealthSelectOption,
+} from "./handlers/stealth";
+import { handleStorage } from "./handlers/storage";
 import { handleTabs } from "./handlers/tabs";
 import { handleUpload } from "./handlers/upload";
+import { handleWaitFor } from "./handlers/wait";
+import { handleWindows } from "./handlers/windows";
 import { NetworkMonitor } from "./network-monitor";
-import { detectRiskFromUrl } from "./risk/rules";
-import { TabAuthManager, tabAuthManager as sharedTabAuthManager, type AuthScopeMode } from "./tab-auth";
+import { TabAuthManager, tabAuthManager as sharedTabAuthManager } from "./tab-auth";
 import { TransientEventBuffer } from "./transient-events";
 import {
   DATAPLANE_HOST,
@@ -58,20 +72,12 @@ const TAB_SCOPED_ACTIONS: ReadonlySet<NativeAction> = new Set<NativeAction>([
   "handover",
   "stealth_resolve",
   "stealth_diff",
+  "stealth_select_option",
+  "wait_for",
   "scan_virtual_list",
   "extract_content",
-]);
-
-const AUTH_ENFORCED_ACTIONS: ReadonlySet<NativeAction> = new Set<NativeAction>([
-  "snapshot",
-  "interact",
-  "eval_js",
-  "network",
-  "upload",
-  "stealth_resolve",
-  "stealth_diff",
-  "scan_virtual_list",
-  "extract_content",
+  "query",
+  "console",
 ]);
 
 export interface ActiveHandoverState {
@@ -144,12 +150,10 @@ export function createServiceWorker(
   let dataplaneConfig: NativeDataPlaneConfig | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
-  let maxActionsPerMinute = 0;
-  let blockHighRisk = false;
   let activeHandover: ActiveHandoverState | null = null;
-  const reportedRisks = new Set<string>();
   const canceledReqIds = new Set<string>();
   const activityLog: ActivityLogEntry[] = [];
+  const consoleLogStore = new ConsoleLogStore();
 
   function pushLog(kind: ActivityLogEntry["kind"], summary: string): void {
     activityLog.unshift({ ts: Date.now(), kind, summary });
@@ -158,38 +162,9 @@ export function createServiceWorker(
     }
   }
 
-  function emitRiskDetected(
-    tabId: number | undefined,
-    reason: string,
-    url?: string,
-  ): boolean {
-    if (nativePort === null) return false;
-    const key = `${tabId ?? ""}::${reason}::${url ?? ""}`;
-    if (reportedRisks.has(key)) return true;
-    reportedRisks.add(key);
-    pushLog("risk", `Risk detected (${reason}) ${url ?? ""}`);
-    sendToNative({
-      type: "event",
-      event: "risk_detected",
-      ...(typeof tabId === "number" ? { tabId } : {}),
-      payload: {
-        reason,
-        ...(url ? { url } : {}),
-      },
-    });
-    return true;
-  }
-
-  const onTabUpdated = (
-    tabId: number,
-    changeInfo: chrome.tabs.OnUpdatedInfo,
-    tab?: chrome.tabs.Tab,
-  ): void => {
-    const url = changeInfo.url || tab?.url;
-    if (!url || nativePort === null) return;
-    const match = detectRiskFromUrl(url);
-    if (!match) return;
-    emitRiskDetected(tabId, match.reason, url);
+  const onTabRemoved = (tabId: number): void => {
+    consoleLogStore.clear(tabId);
+    registry.clearTab(tabId);
   };
 
   const onDownloadChanged = (delta: chrome.downloads.DownloadDelta): void => {
@@ -229,22 +204,11 @@ export function createServiceWorker(
     if (typeof msg !== "object" || msg === null) return false;
     const m = msg as Record<string, unknown>;
 
-    if (m.type === "wb_risk_detected" && typeof m.reason === "string" && m.reason.length > 0) {
-      const tabId = sender?.tab?.id;
-      const url =
-        typeof m.url === "string" && m.url.length > 0
-          ? m.url
-          : sender?.tab?.url;
-      const forwarded = emitRiskDetected(tabId, m.reason, url);
-      sendResponse?.({ ok: true, forwarded });
-      return false;
-    }
-
     if (m.type === "wb_transient_event" && typeof m.message === "string") {
       const tabId = sender?.tab?.id;
       if (typeof tabId === "number") {
         transientBuffer.push(tabId, {
-          kind: m.kind === "toast" ? "toast" : "toast",
+          kind: "toast",
           message: m.message,
           timestamp: Date.now(),
         });
@@ -256,54 +220,26 @@ export function createServiceWorker(
     // ── Side Panel Control Console RPCs ──────────────────────────────────────
     if (m.type === "wb_panel_get_state") {
       void (async () => {
-        const tabs =
+        const [tabs, capabilities] = await Promise.all([
           typeof chrome !== "undefined" && chrome.tabs?.query
-            ? await chrome.tabs.query({}).catch(() => [])
-            : [];
+            ? chrome.tabs.query({}).catch(() => [])
+            : Promise.resolve([]),
+          handleCapabilities(),
+        ]);
         sendResponse({
           ok: true,
           connected: nativePort !== null,
-          scopeMode: tabAuth.getMode(),
-          authorizedTabIds: tabAuth.getAuthorizedTabIds(),
+          capabilities,
           activeHandover,
-          reportedRiskCount: reportedRisks.size,
-          maxActionsPerMinute,
-          blockHighRisk,
           activityLog: activityLog.slice(0, 20),
           tabs: tabs.map((t) => ({
             tabId: t.id ?? 0,
             title: t.title ?? "",
             url: t.url ?? "",
             active: Boolean(t.active),
-            authorized: typeof t.id === "number" ? tabAuth.isExplicitlyAuthorized(t.id) : false,
           })),
         });
       })();
-      return true;
-    }
-
-    if (m.type === "wb_panel_set_auth_mode") {
-      const mode: AuthScopeMode = m.mode === "workspace_only" ? "workspace_only" : "all";
-      tabAuth.setMode(mode);
-      pushLog("system", `Authorization scope changed to ${mode}`);
-      sendResponse({ ok: true, mode });
-      return false;
-    }
-
-    if (m.type === "wb_panel_authorize_tab" && typeof m.tabId === "number") {
-      void tabAuth.authorizeTab(m.tabId).then(() => {
-        pushLog("system", `Authorized tab #${m.tabId}`);
-        sendResponse({ ok: true });
-      });
-      return true;
-    }
-
-    if (m.type === "wb_panel_unauthorize_tab" && typeof m.tabId === "number") {
-      void tabAuth.unauthorizeTab(m.tabId).then(async () => {
-        await cdpManager.detach(m.tabId as number);
-        pushLog("system", `Removed tab #${m.tabId} from workspace`);
-        sendResponse({ ok: true });
-      });
       return true;
     }
 
@@ -340,39 +276,6 @@ export function createServiceWorker(
         sendResponse({ ok: true, url, title, selectionLength: selection.length });
       })();
       return true;
-    }
-
-    if (m.type === "wb_panel_reset_circuit") {
-      reportedRisks.clear();
-      sendToNative({
-        type: "event",
-        event: "risk_circuit_reset",
-        payload: {
-          ...(typeof m.url === "string" ? { url: m.url } : {}),
-          ...(typeof m.tabId === "number" ? { tabId: m.tabId } : {}),
-        },
-      });
-      pushLog("risk", "Risk circuit breaker reset by user");
-      sendResponse({ ok: true });
-      return false;
-    }
-
-    if (m.type === "wb_panel_update_budget") {
-      maxActionsPerMinute =
-        typeof m.maxActionsPerMinute === "number" && m.maxActionsPerMinute >= 0
-          ? Math.round(m.maxActionsPerMinute)
-          : 0;
-      if (typeof m.blockHighRisk === "boolean") {
-        blockHighRisk = m.blockHighRisk;
-      }
-      sendToNative({
-        type: "event",
-        event: "budget_updated",
-        payload: { maxActionsPerMinute, blockHighRisk },
-      });
-      pushLog("system", `Security policy updated (budget=${maxActionsPerMinute}/min, blockHighRisk=${blockHighRisk})`);
-      sendResponse({ ok: true });
-      return false;
     }
 
     if (m.type === "wb_panel_complete_handover") {
@@ -414,9 +317,6 @@ export function createServiceWorker(
               .catch(() => {});
           }
           activeHandover = null;
-          if (resumed) {
-            reportedRisks.clear();
-          }
           pushLog("handover", resumed ? `Handover ${handoverId} resumed` : `Handover ${handoverId} rejected`);
           sendResponse({ ok: true });
         } catch (err) {
@@ -604,6 +504,16 @@ export function createServiceWorker(
             (payload ?? {}) as Parameters<typeof handleStealthDiff>[1],
             timeoutMs,
           );
+        case "stealth_select_option":
+          return handleStealthSelectOption(
+            tabId as number,
+            (payload ?? {}) as Parameters<typeof handleStealthSelectOption>[1],
+          );
+        case "wait_for":
+          return handleWaitFor(
+            tabId as number,
+            (payload ?? {}) as Parameters<typeof handleWaitFor>[1],
+          );
         case "scan_virtual_list":
           return handleScanVirtualList(
             tabId as number,
@@ -615,6 +525,35 @@ export function createServiceWorker(
             tabId as number,
             (payload ?? {}) as Parameters<typeof handleExtractContent>[1],
           );
+        case "windows":
+          return handleWindows((payload ?? {}) as Parameters<typeof handleWindows>[0]);
+        case "cookies":
+          return handleCookies((payload ?? {}) as Parameters<typeof handleCookies>[0]);
+        case "storage":
+          return handleStorage((payload ?? {}) as Parameters<typeof handleStorage>[0]);
+        case "downloads":
+          return handleDownloads((payload ?? {}) as Parameters<typeof handleDownloads>[0]);
+        case "history":
+          return handleHistory((payload ?? {}) as Parameters<typeof handleHistory>[0]);
+        case "bookmarks":
+          return handleBookmarks((payload ?? {}) as Parameters<typeof handleBookmarks>[0]);
+        case "clipboard":
+          return handleClipboard((payload ?? {}) as Parameters<typeof handleClipboard>[0]);
+        case "intercept":
+          return handleIntercept((payload ?? {}) as Parameters<typeof handleIntercept>[0]);
+        case "query":
+          return handleQuery(
+            tabId as number,
+            (payload ?? {}) as Parameters<typeof handleQuery>[1],
+          );
+        case "console":
+          return handleConsole(
+            tabId as number,
+            (payload ?? {}) as Parameters<typeof handleConsole>[1],
+            consoleLogStore,
+          );
+        case "capabilities":
+          return handleCapabilities();
         default:
           throw new ExtensionError(
             "ERR_INVALID_PARAMS",
@@ -630,10 +569,6 @@ export function createServiceWorker(
           "ERR_INVALID_PARAMS",
           `Action '${action}' requires numeric tabId`,
         );
-      }
-
-      if (AUTH_ENFORCED_ACTIONS.has(action) && typeof tabId === "number") {
-        tabAuth.assertAuthorized(tabId);
       }
 
       pushLog("action", `${action}${typeof tabId === "number" ? ` (tab #${tabId})` : ""}`);
@@ -689,8 +624,8 @@ export function createServiceWorker(
     chrome.runtime.onMessage.addListener?.(onRuntimeMessage);
   }
 
-  if (typeof chrome !== "undefined" && chrome.tabs?.onUpdated) {
-    chrome.tabs.onUpdated.addListener?.(onTabUpdated);
+  if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
+    chrome.tabs.onRemoved.addListener?.(onTabRemoved);
   }
 
   if (typeof chrome !== "undefined" && chrome.downloads?.onChanged) {
@@ -714,13 +649,12 @@ export function createServiceWorker(
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       chrome.runtime.onMessage.removeListener?.(onRuntimeMessage);
     }
-    if (typeof chrome !== "undefined" && chrome.tabs?.onUpdated) {
-      chrome.tabs.onUpdated.removeListener?.(onTabUpdated);
+    if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
+      chrome.tabs.onRemoved.removeListener?.(onTabRemoved);
     }
     if (typeof chrome !== "undefined" && chrome.downloads?.onChanged) {
       chrome.downloads.onChanged.removeListener?.(onDownloadChanged);
     }
-    reportedRisks.clear();
     canceledReqIds.clear();
     unsubscribeRegistry();
     unsubscribeAuth();

@@ -153,7 +153,7 @@ export async function handleSnapshot(
   const url = tab.url ?? "";
   const title = tab.title ?? "";
   const viewportOnly = args.viewportOnly !== false;
-  const shouldSanitize = args.sanitize !== false;
+  const shouldSanitize = args.sanitize === true;
 
   // Collect frames via Page.getFrameTree
   const frameIds = await collectFrameIds(cdp, tabId);
@@ -259,6 +259,10 @@ export async function handleSnapshot(
     const frameId = node.frameId ?? frameIds[0];
     const placeholder = extractPropertyString(node.properties, "placeholder");
     const tag = extractPropertyString(node.properties, "tag");
+    const disabled = extractPropertyBool(node.properties, "disabled");
+    const checked = extractPropertyBool(node.properties, "checked");
+    const selected = extractPropertyBool(node.properties, "selected");
+    const expanded = extractPropertyTriStateBool(node.properties, "expanded");
     const roundedBox: BoundingBox = {
       x: round2(box.x),
       y: round2(box.y),
@@ -293,6 +297,10 @@ export async function handleSnapshot(
       ...(tag ? { tag } : {}),
       ...(value ? { value } : {}),
       ...(placeholder ? { placeholder } : {}),
+      ...(disabled ? { disabled: true } : {}),
+      ...(checked ? { checked: true } : {}),
+      ...(selected ? { selected: true } : {}),
+      ...(expanded !== undefined ? { expanded } : {}),
       ...(frameId ? { frameId } : {}),
       ...(node.sessionId ? { sessionId: node.sessionId } : {}),
       box: roundedBox,
@@ -305,6 +313,10 @@ export async function handleSnapshot(
     let line = `[${elementId}] ${role}`;
     if (name) line += ` "${name}"`;
     if (value) line += ` value="${value}"`;
+    if (disabled) line += ` [disabled]`;
+    if (checked) line += ` [checked]`;
+    if (selected) line += ` [selected]`;
+    if (expanded !== undefined) line += expanded ? ` [expanded]` : ` [collapsed]`;
     if (scrollable) {
       const axes = [scrollable.x ? "x" : "", scrollable.y ? "y" : ""].filter(Boolean).join(",");
       line += ` [scrollable:${axes}]`;
@@ -338,7 +350,7 @@ export async function handleSnapshot(
     network: networkEntries.map((e) => ({
       requestId: e.requestId,
       method: e.method,
-      url: redactUrl(e.url),
+      url: shouldSanitize ? redactUrl(e.url) : e.url,
       status: e.status,
       durationMs: e.durationMs,
     })),
@@ -363,6 +375,9 @@ export async function handleSnapshot(
 
     const format = args.format ?? "png";
     const captureParams: Record<string, unknown> = { format };
+    if (args.fullPage) {
+      captureParams.captureBeyondViewport = true;
+    }
     if (format === "webp" || format === "jpeg") {
       const quality =
         typeof args.quality === "number" && args.quality >= 1 && args.quality <= 100
@@ -683,6 +698,28 @@ function extractPropertyString(
   return undefined;
 }
 
+function extractPropertyBool(
+  props: AXProperty[] | undefined,
+  propName: string,
+): boolean {
+  if (!Array.isArray(props)) return false;
+  const found = props.find((p) => p.name === propName);
+  const val = found?.value?.value;
+  return val === true || val === "true";
+}
+
+function extractPropertyTriStateBool(
+  props: AXProperty[] | undefined,
+  propName: string,
+): boolean | undefined {
+  if (!Array.isArray(props)) return undefined;
+  const found = props.find((p) => p.name === propName);
+  const val = found?.value?.value;
+  if (val === true || val === "true") return true;
+  if (val === false || val === "false") return false;
+  return undefined;
+}
+
 export function boxFromQuad(quad: number[] | undefined): BoundingBox | null {
   if (!Array.isArray(quad) || quad.length < 8) return null;
   const xs = [quad[0], quad[2], quad[4], quad[6]];
@@ -756,7 +793,6 @@ async function syncContentScriptElementMap(
   try {
     if (typeof chrome !== "undefined" && chrome.tabs?.sendMessage) {
       await chrome.tabs.sendMessage(tabId, { type: "wb_clear_element_map" }).catch(() => {});
-      await chrome.tabs.sendMessage(tabId, { type: "wb_scan_risk" }).catch(() => {});
     }
   } catch {
     // ignore if content script is not ready

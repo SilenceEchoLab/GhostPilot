@@ -40,11 +40,11 @@ func TestResourcesListReadAndProgress(t *testing.T) {
 			},
 		},
 		resources: []protocol.ResourceDefinition{
-			{URI: protocol.ResourceURIRiskStatus, Name: "Risk Status", MimeType: "application/json"},
+			{URI: protocol.ResourceURICapabilities, Name: "Capabilities", MimeType: "application/json"},
 		},
 		readFn: func(ctx context.Context, uri string) (*protocol.ReadResourceResult, error) {
 			return &protocol.ReadResourceResult{
-				Contents: []protocol.ResourceContent{{URI: uri, MimeType: "application/json", Text: `{"openCircuits":[]}`}},
+				Contents: []protocol.ResourceContent{{URI: uri, MimeType: "application/json", Text: `{"incognitoAllowed":false}`}},
 			}, nil
 		},
 	}
@@ -54,7 +54,7 @@ func TestResourcesListReadAndProgress(t *testing.T) {
 		disp,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"browser://risk/status"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"browser://capabilities"}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slow_tool","arguments":{},"_meta":{"progressToken":"pt-1"}}}`,
 	)
 
@@ -82,7 +82,7 @@ func TestResourcesListReadAndProgress(t *testing.T) {
 			}
 		case 3:
 			contents := m["result"].(map[string]any)["contents"].([]any)
-			if len(contents) == 1 && strings.Contains(contents[0].(map[string]any)["text"].(string), "openCircuits") {
+			if len(contents) == 1 && strings.Contains(contents[0].(map[string]any)["text"].(string), "incognitoAllowed") {
 				sawRead = true
 			}
 		}
